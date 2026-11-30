@@ -4,7 +4,7 @@
 class TableView {
   constructor(table) {
     this.t = table;
-    this.rowH = 22;
+    this.rowH = table.rowHeight || 22;
     this.anchor = null;
     this.win = WM.create({
       title: table.name, kind: 'table', table, w: 860, h: 470, icon: ICONS.table,
@@ -67,6 +67,32 @@ class TableView {
     }
     c.width = Math.round(Math.max(40, Math.min(700, w)));
   }
+  applyRowH() {
+    this.grid.style.setProperty('--rowh', this.rowH + 'px');
+    this.grid.style.setProperty('--rowlines', Math.max(1, Math.floor((this.rowH - 6) / 16)));
+    $('table.grid', this.grid).classList.toggle('wraprows', this.rowH > 30);
+  }
+  setRowHeight(h) {
+    const g = this.grid, frac = g.scrollTop / Math.max(1, g.scrollHeight);
+    this.rowH = Math.round(Math.max(16, Math.min(240, h)));
+    this.t.rowHeight = this.rowH === 22 ? undefined : this.rowH;
+    this.renderBody(true);
+    g.scrollTop = frac * g.scrollHeight;
+  }
+  /** Fit row height to the visible text (longest wrapped cell in a sample of rows) */
+  autoFitRows() {
+    const t = this.t;
+    const cv = TableView._cv || (TableView._cv = document.createElement('canvas').getContext('2d'));
+    const cs = getComputedStyle(this.grid); cv.font = `${cs.fontSize} ${cs.fontFamily}`;
+    let lines = 1; const n = t.nrows, step = Math.max(1, Math.floor(n / 2000));
+    t.columns.forEach(c => {
+      if (c.dataType === 'numeric') return;
+      const w = (c.width || 96) - 12;
+      for (let r = 0; r < n; r += step) { const v = c.values[r]; if (!v) continue; const L = Math.ceil(cv.measureText(String(v)).width / Math.max(20, w)); if (L > lines) lines = L; }
+    });
+    lines = Math.min(lines, 8);
+    this.setRowHeight(lines <= 1 ? 22 : lines * 16 + 8);
+  }
   renderBody(force) {
     const t = this.t, g = this.grid;
     const total = t.nrows + 1; // +1 blank row for appending
@@ -76,16 +102,17 @@ class TableView {
     if (!force && this._range && this._range[0] === start && this._range[1] === end) return;
     this._range = [start, end];
     const ncol = t.columns.length;
+    this.applyRowH();
     let html = `<tr class="spacer" style="height:${start * this.rowH}px"><td colspan="${ncol + 2}"></td></tr>`;
     for (let r = start; r < end; r++) {
       if (r >= t.nrows) { html += `<tr class="newrow" data-r="${r}"><td class="rn"></td>${t.columns.map((c, ci) => `<td data-ci="${ci}"></td>`).join('')}<td></td></tr>`; continue; }
       const st = t.rows[r];
       const marks = `${st.exc ? '<span class="rs exc" title="Excluded">&#8856;</span>' : ''}${st.hid ? '<span class="rs hid" title="Hidden">&#9681;</span>' : ''}${st.lab ? '<span class="rs lab" title="Labelled">&#9873;</span>' : ''}${st.color ? `<span class="rs dot" style="background:${st.color}"></span>` : ''}`;
-      html += `<tr class="${st.sel ? 'sel' : ''}" data-r="${r}"><td class="rn"><span class="marks">${marks}</span>${r + 1}</td>`;
+      html += `<tr class="${st.sel ? 'sel' : ''}" data-r="${r}"><td class="rn"><span class="marks">${marks}</span>${r + 1}<span class="rowrs" title="Drag to change row height · double-click to fit"></span></td>`;
       for (let ci = 0; ci < ncol; ci++) {
-        const c = t.columns[ci], v = c.values[r];
+        const c = t.columns[ci], v = c.values[r], wrap = this.rowH > 30;
         const num = c.dataType === 'numeric';
-        html += `<td class="${num ? 'num' : ''}${t.selCols.has(ci) ? ' csel' : ''}" data-ci="${ci}">${num ? (isNaN(v) ? '<span class="miss">•</span>' : esc(fmt(v, 10))) : esc(v)}</td>`;
+        html += `<td class="${num ? 'num' : ''}${t.selCols.has(ci) ? ' csel' : ''}" data-ci="${ci}">${wrap ? '<div class="cw">' : ''}${num ? (isNaN(v) ? '<span class="miss">•</span>' : esc(fmt(v, 10))) : esc(v)}${wrap ? '</div>' : ''}</td>`;
       }
       html += '<td></td></tr>';
     }
@@ -108,6 +135,23 @@ class TableView {
     $('.hot[data-m="table"]', b).addEventListener('click', e => { const r = e.target.getBoundingClientRect(); UI.menu(App.tableMenu(t), r.left, r.bottom); });
 
     const g = this.grid;
+    // row height: drag the bottom edge of a row number (all rows share one height)
+    g.addEventListener('pointerdown', e => {
+      const h = e.target.closest('.rowrs'); if (!h || e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const y0 = e.clientY, h0 = this.rowH;
+      const hOf = ev => Math.round(Math.max(16, Math.min(240, h0 + ev.clientY - y0)));
+      document.body.classList.add('resizing-v'); h.classList.add('on');
+      const move = ev => { g.style.setProperty('--rowh', hOf(ev) + 'px'); g.style.setProperty('--rowlines', Math.max(1, Math.floor((hOf(ev) - 6) / 16))); $('table.grid', g).classList.toggle('wraprows', hOf(ev) > 30); };
+      const up = ev => {
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+        document.body.classList.remove('resizing-v'); h.classList.remove('on');
+        this._noClick = true; setTimeout(() => { this._noClick = false; }, 0);
+        this.setRowHeight(hOf(ev));
+      };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    }, true);
+    g.addEventListener('dblclick', e => { if (e.target.closest('.rowrs')) { e.stopPropagation(); this.autoFitRows(); } }, true);
     // column width: drag the right edge of a header; double-click it to fit the contents
     g.addEventListener('pointerdown', e => {
       const h = e.target.closest('.colrs'); if (!h || e.button !== 0) return;
@@ -129,7 +173,7 @@ class TableView {
       window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     }, true);
     g.addEventListener('click', e => {
-      if (this._noClick || e.target.closest('.colrs')) return;
+      if (this._noClick || e.target.closest('.colrs') || e.target.closest('.rowrs')) return;
       if (e.target.closest('.corner')) { t.selCols.clear(); t.select([], 'replace'); this.refresh('structure'); return; }
       const th = e.target.closest('th.ch'); if (th) { this.selectCol(+th.dataset.ci, e); return; }
       const rn = e.target.closest('td.rn'); if (rn) { const r = +rn.parentElement.dataset.r; if (r < t.nrows) this.selectRow(r, e); return; }

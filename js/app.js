@@ -493,6 +493,7 @@ const App = {
   // ---------------- menus ----------------
   tableMenu(t) {
     return [
+      { label: 'Row Height...', action: () => UI.prompt('Row Height', [{ key: 'h', label: 'Row height in pixels (16–240; default 22). Taller rows wrap long text.', type: 'number', value: t.rowHeight || 22 }]).then(v => { if (v && v.h > 0) { const w = WM.wins.find(x => x.kind === 'table' && x.table === t); if (w && w.view) w.view.setRowHeight(v.h); } }) },
       { label: 'Rename Table...', action: () => UI.prompt('Rename Table', [{ key: 'n', label: 'Name', type: 'text', value: t.name }]).then(v => { if (v && v.n.trim()) { t.name = v.n.trim(); t.emit('structure'); WM.refreshList(); } }) },
       { label: 'Copy Table', action: () => this.openTable(t.clone(t.name + ' Copy')) },
       { label: 'Save As Excel (.xlsx)', action: () => this.saveExcel(t) },

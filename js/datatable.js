@@ -221,6 +221,7 @@ class DataTable {
       t.columns.push({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, values: rows.map(r => c.values[r]), formula: null, levelOrder: c.levelOrder, width: c.width });
     }
     t.rows = rows.map(r => ({ ...this.rows[r], sel: false }));
+    t.rowHeight = this.rowHeight;
     return t;
   }
 
@@ -245,12 +246,13 @@ class DataTable {
     return new Blob(parts, { type: 'text/csv' });
   }
   toJSON() {
-    return { name: this.name, columns: this.columns.map(c => ({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, formula: c.formula, levelOrder: c.levelOrder, width: c.width, values: c.values.map(v => typeof v === 'number' && isNaN(v) ? null : v) })), rows: this.rows };
+    return { name: this.name, columns: this.columns.map(c => ({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, formula: c.formula, levelOrder: c.levelOrder, width: c.width, values: c.values.map(v => typeof v === 'number' && isNaN(v) ? null : v) })), rows: this.rows, rowHeight: this.rowHeight };
   }
   static fromJSON(o) {
     const t = new DataTable(o.name);
     for (const c of o.columns) t.columns.push({ ...c, values: c.values.map(v => v === null && c.dataType === 'numeric' ? NaN : v) });
     t.rows = o.rows ? o.rows.map(r => ({ ...DataTable.newRow(), ...r })) : (t.columns[0]?.values || []).map(DataTable.newRow);
+    if (o.rowHeight) t.rowHeight = o.rowHeight;
     t.recalc();
     return t;
   }

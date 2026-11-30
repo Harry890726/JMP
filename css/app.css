@@ -142,7 +142,7 @@ button { font: inherit; }
 .mut { color: var(--mut); }
 .dt-grid { flex: 1; overflow: auto; position: relative; background: #fff; }
 table.grid { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; font-variant-numeric: tabular-nums; }
-.grid th, .grid td { height: 22px; border-right: 1px solid #e2e6ec; border-bottom: 1px solid #e9ecf1; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid th, .grid td { height: var(--rowh, 22px); border-right: 1px solid #e2e6ec; border-bottom: 1px solid #e9ecf1; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .grid thead th { position: sticky; top: 0; z-index: 2; background: linear-gradient(#f7f9fb, #e7ebf0); border-bottom: 1px solid #b9c3cf; font-weight: 600; text-align: left; cursor: default; user-select: none; height: 26px; }
 .grid thead th.sel { background: linear-gradient(#d8e6fa, #b9d1f3); }
 .grid th.corner { position: sticky; left: 0; z-index: 3; padding: 0 2px; text-align: center; cursor: pointer; }
@@ -397,3 +397,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .colrs:hover::after, .colrs.on::after { background: var(--accent); }
 .grid thead th.ch { overflow: visible; }
 .grid thead th.ch .chn { display: block; overflow: hidden; text-overflow: ellipsis; }
+
+/* row height handle and wrapped rows */
+.grid tbody td.rn { overflow: visible; }
+.rowrs { position: absolute; left: 0; right: 0; bottom: -4px; height: 8px; cursor: row-resize; z-index: 3; }
+.rowrs::after { content: ""; position: absolute; left: 4px; right: 4px; top: 3px; height: 2px; border-radius: 1px; background: transparent; }
+.rowrs:hover::after, .rowrs.on::after { background: var(--accent); }
+body.resizing-v, body.resizing-v * { cursor: row-resize !important; user-select: none !important; }
+.grid.wraprows tbody td { vertical-align: top; padding-top: 3px; }
+.grid.wraprows .cw { white-space: normal; word-break: break-all; line-height: 16px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--rowlines, 2); line-clamp: var(--rowlines, 2); }
+.grid.wraprows thead th { height: 26px; }
