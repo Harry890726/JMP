@@ -69,9 +69,14 @@ Platforms.fitxy = {
       } else {
         c += ctx.outline('Summary of Fit', ctx.kv([['RSquare', m.r2], ['RSquare Adj', m.adj], ['Root Mean Square Error', m.rmse], ['Mean of Response', m.ybar], ['Observations (or Sum Wgts)', n]]), { key: K('sf' + fi) });
         // lack of fit when replicates exist
-        const reps = new Map(); xs.forEach((x, i) => { const k = String(x); if (!reps.has(k)) reps.set(k, []); reps.get(k).push(ys[i]); });
+        // pure error per distinct x via running (Welford) sums: no per-group arrays
+        const reps = new Map(); let pe = 0;
+        for (let i = 0; i < xs.length; i++) {
+          const y = ys[i]; let g = reps.get(xs[i]);
+          if (g === undefined) { reps.set(xs[i], { c: 1, m: y }); continue; }
+          g.c++; const d = y - g.m; g.m += d / g.c; pe += d * (y - g.m);
+        }
         if (reps.size < n && reps.size > m.b.length) {
-          let pe = 0; for (const g of reps.values()) { const gm = S.mean(g); for (const v of g) pe += (v - gm) ** 2; }
           const dfpe = n - reps.size, dflof = m.dfe - dfpe, lof = m.sse - pe;
           if (dfpe > 0 && dflof > 0) {
             const F = (lof / dflof) / (pe / dfpe);

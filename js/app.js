@@ -468,7 +468,7 @@ const App = {
   },
   saveExcel(t) {
     const cells = t.nrows * t.columns.length;
-    if (cells > 4e6 || t.nrows > 1048575) {
+    if (cells > 40e6 || t.nrows > 1048575) {
       return UI.dialog({ title: 'Large table', content: `<div class="msg">This table has ${t.nrows.toLocaleString()} rows × ${t.columns.length} columns. ${t.nrows > 1048575 ? 'That is more rows than an Excel sheet can hold (1,048,576).' : 'Writing it as .xlsx in the browser may run out of memory.'}<br><br>Save as CSV instead? CSV opens in Excel and JMP and is much faster for large data.</div>`,
         buttons: [{ label: 'Save as CSV', primary: true, value: 'csv' }, ...(t.nrows <= 1048575 ? [{ label: 'Try .xlsx anyway', value: 'xlsx' }] : []), { label: 'Cancel', value: null }] })
         .then(v => { if (v === 'csv') this.saveCSV(t); else if (v === 'xlsx') this.trySaveExcel([t], `${t.name}.xlsx`); });

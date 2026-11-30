@@ -44,28 +44,26 @@ const Formula = (() => {
     js = js.replace(/(?<![=!<>])=(?!=)/g, '==');
     return js;
   }
-  function compile(t, text) {
-    const js = translate(text);
+  /** Build a fast evaluator: helpers become local constants (no `with`), column lookups are cached */
+  function build(t, js, useX) {
     const ctx = { r: 0 };
     const H = helpers(t, ctx);
+    const names = Object.keys(H).filter(k => /^[A-Za-z_$][\w$]*$/.test(k));
     // eslint-disable-next-line no-new-func
-    const fn = new Function('__c', '__H', `with(__H){ return (${js}); }`);
+    const outer = new Function('__c', '__H', `"use strict"; const {${names.join(',')}} = __H; return (__x) => (${js});`);
+    const cache = new Map();
     const getter = name => {
-      const ci = t.colIndex(name); if (ci < 0) throw new Error('Unknown column: ' + name);
-      const v = t.columns[ci].values[ctx.r];
-      return v === '' ? (t.columns[ci].dataType === 'numeric' ? NaN : '') : v;
+      let col = cache.get(name);
+      if (col === undefined) { const ci = t.colIndex(name); if (ci < 0) throw new Error('Unknown column: ' + name); col = t.columns[ci]; cache.set(name, col); }
+      const v = col.values[ctx.r];
+      return v === '' ? (col.dataType === 'numeric' ? NaN : '') : v;
     };
-    return r => { ctx.r = r; return fn(getter, H); };
+    const inner = outer(getter, H);
+    return useX ? (x, r) => { ctx.r = r; return inner(x); } : r => { ctx.r = r; return inner(); };
   }
+  function compile(t, text) { return build(t, translate(text), false); }
   /** compile an expression of the current cell value `x` (columns may also be referenced) */
-  function compileX(t, text) {
-    const js = translate(text.replace(/(^|[^\w:."])x(?![\w"])/g, '$1__x'));
-    const ctx = { r: 0 }; const H = helpers(t, ctx);
-    // eslint-disable-next-line no-new-func
-    const fn = new Function('__c', '__H', '__x', `with(__H){ return (${js}); }`);
-    const getter = name => { const ci = t.colIndex(name); if (ci < 0) throw new Error('Unknown column: ' + name); const v = t.columns[ci].values[ctx.r]; return v === '' ? (t.columns[ci].dataType === 'numeric' ? NaN : '') : v; };
-    return (x, r) => { ctx.r = r; return fn(getter, H, x); };
-  }
+  function compileX(t, text) { return build(t, translate(text.replace(/(^|[^\w:."])x(?![\w"])/g, '$1__x')), true); }
   return { compile, translate, compileX };
 })();
 

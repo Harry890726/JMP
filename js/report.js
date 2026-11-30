@@ -56,7 +56,11 @@ class Report {
     this.win.report = this;
     if (platform === 'graphbuilder' && Prefs.get('gbMax') !== false) this.win.el.classList.add('maximized');
     this.body = this.win.body; this.body.classList.add('report');
-    this.unsub = table.on(kind => { if (this._rt) return; this._rt = requestAnimationFrame(() => { this._rt = null; this.render(); }); });
+    this.unsub = table.on(kind => {
+      // big tables: a selection change updates the markers in place at once; the full redraw follows when the user pauses
+      if (kind === 'select' && table.nrows > 50000) { this.quickSelect(); clearTimeout(this._st); this._st = setTimeout(() => { this._st = null; this.schedule(); }, 400); return; }
+      clearTimeout(this._st); this._st = null; this.schedule();
+    });
     this.bind();
     this.render();
     App.reports.push(this);
@@ -80,7 +84,19 @@ class Report {
     if (o.profSet) o.profSet = Object.fromEntries(Object.entries(o.profSet).map(([k, v]) => [m(+k), v]));
     this.opts = o;
   }
-  dispose() { if (this._gbRO) this._gbRO.disconnect(); this.unsub(); App.reports = App.reports.filter(r => r !== this); }
+  schedule() { if (this._rt) return; this._rt = requestAnimationFrame(() => { this._rt = null; this.render(); }); }
+  /** fast selection feedback: toggle the selected/dimmed state of drawn markers without rebuilding the report */
+  quickSelect() {
+    const rows = this.t.rows, any = this.t.selCount > 0;
+    for (const el of this.body.querySelectorAll('circle.pt[data-rows]')) {
+      const d = el.getAttribute('data-rows'); if (d === '') continue;
+      let sel;
+      if (d.indexOf(',') < 0) { sel = !!(rows[+d] && rows[+d].sel); el.classList.toggle('dim', any && !sel); }
+      else { sel = false; for (const r of d.split(',')) if (rows[+r] && rows[+r].sel) { sel = true; break; } }
+      el.classList.toggle('sel', sel);
+    }
+  }
+  dispose() { clearTimeout(this._st); if (this._gbRO) this._gbRO.disconnect(); this.unsub(); App.reports = App.reports.filter(r => r !== this); }
   render() {
     const st = this.body.scrollTop, sl = this.body.scrollLeft;
     const ctx = new Ctx(this);
