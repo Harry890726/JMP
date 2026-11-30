@@ -218,7 +218,7 @@ class DataTable {
     const cols = colIdx || [...this.columns.keys()];
     for (const ci of cols) {
       const c = this.columns[ci];
-      t.columns.push({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, values: rows.map(r => c.values[r]), formula: null, levelOrder: c.levelOrder });
+      t.columns.push({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, values: rows.map(r => c.values[r]), formula: null, levelOrder: c.levelOrder, width: c.width });
     }
     t.rows = rows.map(r => ({ ...this.rows[r], sel: false }));
     return t;
@@ -245,7 +245,7 @@ class DataTable {
     return new Blob(parts, { type: 'text/csv' });
   }
   toJSON() {
-    return { name: this.name, columns: this.columns.map(c => ({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, formula: c.formula, levelOrder: c.levelOrder, values: c.values.map(v => typeof v === 'number' && isNaN(v) ? null : v) })), rows: this.rows };
+    return { name: this.name, columns: this.columns.map(c => ({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, formula: c.formula, levelOrder: c.levelOrder, width: c.width, values: c.values.map(v => typeof v === 'number' && isNaN(v) ? null : v) })), rows: this.rows };
   }
   static fromJSON(o) {
     const t = new DataTable(o.name);

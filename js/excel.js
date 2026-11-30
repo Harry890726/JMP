@@ -230,7 +230,7 @@ const Excel = (() => {
       });
       nf++;
     });
-    ws['!cols'] = t.columns.map(c => ({ wch: Math.min(40, Math.max(8, c.name.length + 2)) }));
+    ws['!cols'] = t.columns.map(c => c.width ? { wpx: c.width } : { wch: Math.min(40, Math.max(8, c.name.length + 2)) });
     return { ws, nf, skipped };
   }
   const safeSheet = (s, used) => { let n = String(s).replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet'; let k = 2; while (used.has(n)) n = n.slice(0, 28) + ' ' + k++; used.add(n); return n; };

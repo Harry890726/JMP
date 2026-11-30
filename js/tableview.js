@@ -48,7 +48,24 @@ class TableView {
   renderHead() {
     const t = this.t;
     $('colgroup', this.grid).innerHTML = `<col style="width:56px">${t.columns.map(c => `<col style="width:${c.width || 96}px">`).join('')}<col style="width:60px">`;
-    $('thead', this.grid).innerHTML = `<tr><th class="corner" title="Click: clear selection"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M2 2 L18 2 L2 18 Z" fill="#c7d0db"/><path d="M18 2 L18 18 L2 18 Z" fill="#dde3ea"/></svg></th>${t.columns.map((c, i) => `<th class="ch ${t.selCols.has(i) ? 'sel' : ''}" data-ci="${i}" title="${esc(c.name)} (${MT_LABEL[c.modelingType]}${c.formula ? ', formula' : ''})"><span class="chn">${esc(c.name)}</span>${c.formula ? '<span class="fbadge">+</span>' : ''}</th>`).join('')}<th class="newcol" title="Double-click to add a new column"></th></tr>`;
+    $('thead', this.grid).innerHTML = `<tr><th class="corner" title="Click: clear selection"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M2 2 L18 2 L2 18 Z" fill="#c7d0db"/><path d="M18 2 L18 18 L2 18 Z" fill="#dde3ea"/></svg></th>${t.columns.map((c, i) => `<th class="ch ${t.selCols.has(i) ? 'sel' : ''}" data-ci="${i}" title="${esc(c.name)} (${MT_LABEL[c.modelingType]}${c.formula ? ', formula' : ''})"><span class="chn">${esc(c.name)}</span>${c.formula ? '<span class="fbadge">+</span>' : ''}<span class="colrs" data-ci="${i}" title="Drag to resize · double-click to fit"></span></th>`).join('')}<th class="newcol" title="Double-click to add a new column"></th></tr>`;
+  }
+  /** Fit a column's width to its header and (a sample of) its values */
+  autoFit(ci) {
+    const t = this.t, c = t.columns[ci];
+    const cv = TableView._cv || (TableView._cv = document.createElement('canvas').getContext('2d'));
+    const cs = getComputedStyle(this.grid);
+    const base = `${cs.fontSize} ${cs.fontFamily}`;
+    cv.font = '600 ' + base;
+    let w = cv.measureText(c.name).width + 26;
+    cv.font = base;
+    const n = t.nrows, step = Math.max(1, Math.floor(n / 3000));
+    for (let r = 0; r < n; r += step) {
+      const v = c.values[r]; if (DataTable.isMissing(v)) continue;
+      const m = cv.measureText(c.dataType === 'numeric' ? fmt(v, 10) : String(v)).width + 16;
+      if (m > w) w = m;
+    }
+    c.width = Math.round(Math.max(40, Math.min(700, w)));
   }
   renderBody(force) {
     const t = this.t, g = this.grid;
@@ -91,12 +108,35 @@ class TableView {
     $('.hot[data-m="table"]', b).addEventListener('click', e => { const r = e.target.getBoundingClientRect(); UI.menu(App.tableMenu(t), r.left, r.bottom); });
 
     const g = this.grid;
+    // column width: drag the right edge of a header; double-click it to fit the contents
+    g.addEventListener('pointerdown', e => {
+      const h = e.target.closest('.colrs'); if (!h || e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const ci = +h.dataset.ci;
+      const cis = t.selCols.has(ci) && t.selCols.size > 1 ? [...t.selCols] : [ci];
+      const cols = $$('colgroup col', g);
+      const x0 = e.clientX, w0 = t.columns[ci].width || 96;
+      const wOf = ev => Math.round(Math.max(30, Math.min(900, w0 + ev.clientX - x0)));
+      document.body.classList.add('resizing'); h.classList.add('on');
+      const move = ev => { const w = wOf(ev); cis.forEach(c => { if (cols[c + 1]) cols[c + 1].style.width = w + 'px'; }); };
+      const up = ev => {
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+        document.body.classList.remove('resizing'); h.classList.remove('on');
+        const w = wOf(ev); cis.forEach(c => { t.columns[c].width = w; });
+        this._noClick = true; setTimeout(() => { this._noClick = false; }, 0);
+        this.renderBody(true);
+      };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    }, true);
     g.addEventListener('click', e => {
+      if (this._noClick || e.target.closest('.colrs')) return;
       if (e.target.closest('.corner')) { t.selCols.clear(); t.select([], 'replace'); this.refresh('structure'); return; }
       const th = e.target.closest('th.ch'); if (th) { this.selectCol(+th.dataset.ci, e); return; }
       const rn = e.target.closest('td.rn'); if (rn) { const r = +rn.parentElement.dataset.r; if (r < t.nrows) this.selectRow(r, e); return; }
     });
     g.addEventListener('dblclick', e => {
+      const rs = e.target.closest('.colrs');
+      if (rs) { const ci = +rs.dataset.ci; (t.selCols.has(ci) && t.selCols.size > 1 ? [...t.selCols] : [ci]).forEach(c => this.autoFit(c)); this.renderHead(); this.renderBody(true); return; }
       if (e.target.closest('th.newcol')) { App.newColumn(t); return; }
       const th = e.target.closest('th.ch'); if (th) { App.columnInfo(t, +th.dataset.ci); return; }
       const td = e.target.closest('td[data-ci]'); if (td) this.edit(td);
@@ -119,7 +159,10 @@ class TableView {
     else if (e.shiftKey && this.colAnchor !== undefined) { const a = Math.min(this.colAnchor, ci), z = Math.max(this.colAnchor, ci); for (let i = a; i <= z; i++) t.selCols.add(i); }
     else { const only = t.selCols.size === 1 && t.selCols.has(ci); t.selCols.clear(); if (!only) t.selCols.add(ci); }
     if (!e.shiftKey) this.colAnchor = ci;
-    this.refresh('structure');
+    // update highlights in place (re-rendering the header would break double-click on it)
+    $$('thead th.ch', this.grid).forEach(th => th.classList.toggle('sel', t.selCols.has(+th.dataset.ci)));
+    this.renderSide();
+    this.renderBody(true);
   }
   selectRow(r, e) {
     const t = this.t;
