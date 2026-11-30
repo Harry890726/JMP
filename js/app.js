@@ -81,6 +81,7 @@ const App = {
       col.dataType = c.dataType; col.modelingType = c.modelingType;
       if (u.rows) u.rows.forEach((r, i) => { if (r < t.nrows) col.values[r] = c.old[i]; }); else col.values = c.old;
     }
+    if (u.trunc !== undefined && t.nrows > u.trunc) t.deleteRows(Array.from({ length: t.nrows - u.trunc }, (_, i) => u.trunc + i));
     t.emit('data');
     status(`Undid: ${u.label}`);
   },
