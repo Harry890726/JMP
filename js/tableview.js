@@ -169,6 +169,50 @@ class TableView {
       window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     }, true);
     g.addEventListener('dblclick', e => { if (e.target.closest('.rowrs')) { e.stopPropagation(); this.autoFitRows(); } }, true);
+    // reorder rows: drag a row number up or down
+    g.addEventListener('pointerdown', e => {
+      const rn = e.target.closest('td.rn');
+      if (!rn || e.button !== 0 || e.target.closest('.rowrs') || e.shiftKey || e.ctrlKey || e.metaKey) return;
+      const tr = rn.parentElement, r0 = +tr.dataset.r; if (!(r0 < t.nrows)) return;
+      const y0 = e.clientY;
+      let started = false, ind = null, target = null, timer = null, lastY = y0;
+      const moving = () => (t.rows[r0].sel && t.selCount > 1 ? t.selectedRows() : [r0]);
+      const place = cy => {
+        const gr = g.getBoundingClientRect(), headH = $('thead', g).offsetHeight;
+        const y = cy - gr.top + g.scrollTop - headH;
+        target = Math.max(0, Math.min(t.nrows, Math.round(y / this.rowH)));
+        ind.style.top = (headH + target * this.rowH - 1) + 'px';
+        ind.style.left = g.scrollLeft + 'px';
+        ind.dataset.label = `→ row ${target + 1}`;
+      };
+      const autoscroll = () => {
+        const gr = g.getBoundingClientRect();
+        if (lastY < gr.top + 40) g.scrollTop -= this.rowH; else if (lastY > gr.bottom - 24) g.scrollTop += this.rowH; else return;
+        place(lastY);
+      };
+      const move = ev => {
+        lastY = ev.clientY;
+        if (!started) {
+          if (Math.abs(ev.clientY - y0) < 6) return;
+          started = true;
+          ind = document.createElement('div'); ind.className = 'rowmove-ind'; g.appendChild(ind);
+          tr.classList.add('moving');
+          document.body.classList.add('dragging-row');
+          timer = setInterval(autoscroll, 40);
+        }
+        place(ev.clientY);
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+        clearInterval(timer);
+        if (!started) return;
+        document.body.classList.remove('dragging-row'); if (ind) ind.remove();
+        $$('tr.moving', g).forEach(x => x.classList.remove('moving'));
+        this._noClick = true; setTimeout(() => { this._noClick = false; }, 0);
+        if (target !== null) App.moveRows(t, moving(), target);
+      };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    });
     // reorder: drag a column header sideways
     g.addEventListener('pointerdown', e => {
       const th = e.target.closest('th.ch');

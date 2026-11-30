@@ -135,6 +135,23 @@ class DataTable {
     for (const c of this.columns) c.values = keep.map(i => c.values[i]);
   }
   /** Move columns cis so they start at position `to` (an index in the current order). Returns perm[old] = new. */
+  /** New row order (array of old indices) for moving `rows` so they start before position `to`. null if unchanged. */
+  rowOrderFor(rows, to) {
+    const n = this.nrows, mv = new Uint8Array(n);
+    let k = 0; for (const r of rows) if (r >= 0 && r < n && !mv[r]) { mv[r] = 1; k++; }
+    if (!k) return null;
+    const order = new Array(n); let p = 0;
+    for (let i = 0; i < Math.min(to, n); i++) if (!mv[i]) order[p++] = i;
+    for (let i = 0; i < n; i++) if (mv[i]) order[p++] = i;
+    for (let i = Math.min(to, n); i < n; i++) if (!mv[i]) order[p++] = i;
+    for (let i = 0; i < n; i++) if (order[i] !== i) return order;
+    return null;
+  }
+  /** Apply a row order (array of old indices); row states move with their rows */
+  reorderRows(order) {
+    this.rows = order.map(i => this.rows[i]);
+    for (const c of this.columns) { const v = c.values; c.values = order.map(i => v[i]); }
+  }
   moveColumns(cis, to) {
     const n = this.columns.length;
     const moving = [...new Set(cis)].filter(i => i >= 0 && i < n).sort((a, b) => a - b);

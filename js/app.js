@@ -70,6 +70,10 @@ const App = {
     const u = this.undoStack.pop();
     if (!u) { status('Nothing to undo'); return; }
     const t = u.t;
+    if (u.order) {
+      // undo a row move: put rows back in their previous order
+      t.reorderRows(u.order); t.emit('data'); status(`Undid: ${u.label}`); return;
+    }
     for (const c of u.cols) {
       const ci = t.columns[c.ci] && t.columns[c.ci].name === c.name ? c.ci : t.colIndex(c.name);
       if (ci < 0) continue;
@@ -351,6 +355,11 @@ const App = {
       { label: 'Clear Row States', action: () => { t.rows.forEach(r => Object.assign(r, { sel: false, exc: false, hid: false, lab: false, color: null })); t.emit('rows'); } },
       { label: 'Color or Mark by Column...', action: () => UI.prompt('Color or Mark by Column', [{ key: 'c', label: 'Column', type: 'select', options: t.columns.map((c, i) => [i, c.name]) }]).then(v => v && this.colorBy(t, +v.c)) },
       '-',
+      { label: 'Move Rows', submenu: [
+        { label: 'Move Selected Rows to Top', action: () => { const s = sel(); if (!s.length) return UI.alert('Select rows first.'); this.moveRows(t, s, 0); } },
+        { label: 'Move Selected Rows to Bottom', action: () => { const s = sel(); if (!s.length) return UI.alert('Select rows first.'); this.moveRows(t, s, t.nrows); } },
+        { label: 'Reverse Row Order', action: () => this.applyRowOrder(t, [...t.rows.keys()].reverse(), 'Reverse row order') },
+      ] },
       { label: 'Add Rows...', action: () => UI.prompt('Add Rows', [{ key: 'n', label: 'How many rows to add', type: 'number', value: 10 }, { key: 'where', label: 'Where', type: 'select', options: [['end', 'At end'], ['start', 'At start'], ['after', 'After first selected row']], value: 'end' }]).then(v => { if (!v || !(v.n > 0)) return; const s = sel(); const at = v.where === 'start' ? 0 : v.where === 'after' && s.length ? s[0] + 1 : undefined; t.addRows(Math.round(v.n), at); t.emit('data'); }) },
       { label: 'Delete Rows', action: () => { const s = sel(); if (!s.length) return UI.alert('Select rows to delete.'); UI.confirm(`Delete ${s.length} selected row(s)?`).then(ok => { if (ok) { t.deleteRows(s); t.emit('data'); } }); } },
     ];
@@ -602,6 +611,21 @@ const App = {
         { label: 'About StatLab Explorer', action: () => this.help('about') },
       ] },
     ];
+  },
+  moveRows(t, rows, to) {
+    const order = t.rowOrderFor(rows, to);
+    if (order) this.applyRowOrder(t, order, `Move ${rows.length.toLocaleString()} row(s)`);
+  },
+  applyRowOrder(t, order, label = 'Reorder rows') {
+    const n = order.length;
+    // undo is last-in-first-out, so earlier undo steps stay valid without remapping
+    t.reorderRows(order);
+    const inverse = new Array(n); order.forEach((o, i) => { inverse[o] = i; });
+    this.undoStack.push({ t, label, order: inverse, cols: [] });
+    if (this.undoStack.length > 20) this.undoStack.shift();
+    for (const w of WM.wins) if (w.kind === 'table' && w.table === t && w.view) w.view.anchor = null;
+    t.emit('data');
+    status(`${label}. Edit ▸ Undo (Ctrl+Z) restores the previous order.`);
   },
   moveColumns(t, cis, to) {
     const perm = t.moveColumns(cis, to);

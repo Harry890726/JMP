@@ -415,3 +415,10 @@ body.resizing-v, body.resizing-v * { cursor: row-resize !important; user-select:
 body.dragging-col, body.dragging-col * { cursor: grabbing !important; user-select: none !important; }
 .collist li.dropbefore { box-shadow: inset 0 2px 0 var(--accent); }
 .collist li.dropafter { box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* row reordering */
+.rowmove-ind { position: absolute; left: 0; width: 100%; min-width: 100%; height: 3px; background: var(--accent); z-index: 10; pointer-events: none; box-shadow: 0 0 0 1px #fff; }
+.rowmove-ind::after { content: attr(data-label); position: absolute; left: 60px; top: -18px; font-size: 11px; color: #fff; background: var(--accent); padding: 0 5px; border-radius: 3px; }
+.grid tr.moving td { opacity: .55; }
+body.dragging-row, body.dragging-row * { cursor: grabbing !important; user-select: none !important; }
+.grid td.rn { cursor: grab; }
