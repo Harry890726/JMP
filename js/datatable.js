@@ -134,6 +134,25 @@ class DataTable {
     this.rows = keep.map(i => this.rows[i]);
     for (const c of this.columns) c.values = keep.map(i => c.values[i]);
   }
+  /** Move columns cis so they start at position `to` (an index in the current order). Returns perm[old] = new. */
+  moveColumns(cis, to) {
+    const n = this.columns.length;
+    const moving = [...new Set(cis)].filter(i => i >= 0 && i < n).sort((a, b) => a - b);
+    if (!moving.length) return null;
+    const rest = [...Array(n).keys()].filter(i => !moving.includes(i));
+    const before = Array.from({ length: Math.max(0, Math.min(n, to)) }, (_, i) => i).filter(i => !moving.includes(i)).length;
+    const order = [...rest.slice(0, before), ...moving, ...rest.slice(before)];
+    if (order.every((o, i) => o === i)) return null;
+    return this.reorder(order);
+  }
+  /** Apply a full new order (array of old indices). Returns perm[old] = new. */
+  reorder(order) {
+    const perm = new Array(order.length); order.forEach((o, i) => { perm[o] = i; });
+    this.columns = order.map(i => this.columns[i]);
+    this.selCols = new Set([...this.selCols].map(i => perm[i]));
+    if (this.labelCol !== null && this.labelCol !== undefined) this.labelCol = perm[this.labelCol];
+    return perm;
+  }
   deleteColumns(idx) {
     const del = new Set(idx);
     this.columns = this.columns.filter((_, i) => !del.has(i));

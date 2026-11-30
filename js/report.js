@@ -59,6 +59,25 @@ class Report {
     this.render();
     App.reports.push(this);
   }
+  /** Column order changed: translate every stored column index (spec, options, profiler settings) */
+  remapColumns(perm) {
+    const m = i => (typeof i === 'number' && perm[i] !== undefined ? perm[i] : i);
+    const deep = v => Array.isArray(v) ? v.map(deep) : m(v);
+    const sp = this.spec;
+    for (const k of ['y', 'x', 'rows', 'cols', 'effects']) if (k in sp) sp[k] = Array.isArray(sp[k]) ? deep(sp[k]) : m(sp[k]);
+    for (const k of ['sub', 'phase', 'freq', 'lab']) if (typeof sp[k] === 'number') sp[k] = m(sp[k]);
+    if (sp.by) sp.by.ci = m(sp.by.ci);
+    const o = {};
+    for (const [k, v] of Object.entries(this.opts)) {
+      let nk = k, mt;
+      if ((mt = /^(\d+)_(\d+):(.*)$/.exec(k))) nk = `${m(+mt[1])}_${m(+mt[2])}:${mt[3]}`;
+      else if ((mt = /^(\d+):(.*)$/.exec(k))) nk = `${m(+mt[1])}:${mt[2]}`;
+      o[nk] = v;
+    }
+    if (this.pname === 'graphbuilder') for (const z of ['x', 'y', 'gx', 'gy', 'wrap', 'ov', 'color', 'size', 'interval', 'freq', 'page']) if (typeof o[z] === 'number') o[z] = m(o[z]);
+    if (o.profSet) o.profSet = Object.fromEntries(Object.entries(o.profSet).map(([k, v]) => [m(+k), v]));
+    this.opts = o;
+  }
   dispose() { if (this._gbRO) this._gbRO.disconnect(); this.unsub(); App.reports = App.reports.filter(r => r !== this); }
   render() {
     const st = this.body.scrollTop, sl = this.body.scrollLeft;

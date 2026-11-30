@@ -130,7 +130,24 @@ class TableView {
     });
     cl.addEventListener('dblclick', e => { const li = e.target.closest('li'); if (li) App.columnInfo(t, +li.dataset.ci); });
     cl.addEventListener('contextmenu', e => { const li = e.target.closest('li'); if (!li) return; e.preventDefault(); const ci = +li.dataset.ci; if (!t.selCols.has(ci)) this.selectCol(ci, {}); UI.menu(App.columnMenu(t, ci), e.clientX, e.clientY); });
-    cl.addEventListener('dragstart', e => { const li = e.target.closest('li'); if (!li) return; const ci = +li.dataset.ci; const sel = t.selCols.has(ci) ? [...t.selCols] : [ci]; e.dataTransfer.setData('text/plain', 'cols:' + sel.join(',')); });
+    cl.addEventListener('dragstart', e => { const li = e.target.closest('li'); if (!li) return; const ci = +li.dataset.ci; const sel = t.selCols.has(ci) ? [...t.selCols] : [ci]; e.dataTransfer.setData('text/plain', 'cols:' + sel.join(',')); e.dataTransfer.setData('application/x-statlab-table', String(t.id)); e.dataTransfer.effectAllowed = 'copyMove'; this._dragCols = sel; });
+    cl.addEventListener('dragend', () => { this._dragCols = null; $$('li.dropbefore, li.dropafter', cl).forEach(x => x.classList.remove('dropbefore', 'dropafter')); });
+    const dropPos = (li, ev) => { const r = li.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2 ? 'before' : 'after'; };
+    cl.addEventListener('dragover', e => {
+      if (!this._dragCols) return;
+      const li = e.target.closest('li'); if (!li) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      $$('li.dropbefore, li.dropafter', cl).forEach(x => x.classList.remove('dropbefore', 'dropafter'));
+      li.classList.add(dropPos(li, e) === 'before' ? 'dropbefore' : 'dropafter');
+    });
+    cl.addEventListener('drop', e => {
+      if (!this._dragCols) return;
+      const li = e.target.closest('li'); if (!li) return;
+      e.preventDefault();
+      const to = +li.dataset.ci + (dropPos(li, e) === 'after' ? 1 : 0);
+      const cols = this._dragCols; this._dragCols = null;
+      App.moveColumns(t, cols, to);
+    });
     $$('.pnl-h', b).forEach(h => h.addEventListener('click', e => { if (e.target.closest('.hot')) return; h.parentElement.classList.toggle('closed'); }));
     $('.hot[data-m="table"]', b).addEventListener('click', e => { const r = e.target.getBoundingClientRect(); UI.menu(App.tableMenu(t), r.left, r.bottom); });
 
@@ -152,6 +169,51 @@ class TableView {
       window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     }, true);
     g.addEventListener('dblclick', e => { if (e.target.closest('.rowrs')) { e.stopPropagation(); this.autoFitRows(); } }, true);
+    // reorder: drag a column header sideways
+    g.addEventListener('pointerdown', e => {
+      const th = e.target.closest('th.ch');
+      if (!th || e.button !== 0 || e.target.closest('.colrs') || e.shiftKey || e.ctrlKey || e.metaKey) return;
+      const ci = +th.dataset.ci, x0 = e.clientX;
+      let started = false, ind = null, target = null, timer = null, lastX = x0;
+      const heads = () => $$('thead th.ch', g);
+      const moving = () => (t.selCols.has(ci) && t.selCols.size > 1 ? [...t.selCols] : [ci]);
+      const place = cx => {
+        const hs = heads(); let idx = hs.length;
+        for (let i = 0; i < hs.length; i++) { const r = hs[i].getBoundingClientRect(); if (cx < r.left + r.width / 2) { idx = i; break; } }
+        target = idx;
+        const gr = g.getBoundingClientRect();
+        const ref = idx < hs.length ? hs[idx].getBoundingClientRect().left : hs[hs.length - 1].getBoundingClientRect().right;
+        ind.style.left = (ref - gr.left + g.scrollLeft - 1) + 'px';
+        ind.style.top = g.scrollTop + 'px';
+      };
+      const autoscroll = () => {
+        const gr = g.getBoundingClientRect();
+        if (lastX < gr.left + 70) g.scrollLeft -= 18; else if (lastX > gr.right - 30) g.scrollLeft += 18; else return;
+        place(lastX);
+      };
+      const move = ev => {
+        lastX = ev.clientX;
+        if (!started) {
+          if (Math.abs(ev.clientX - x0) < 6) return;
+          started = true;
+          ind = document.createElement('div'); ind.className = 'colmove-ind'; g.appendChild(ind);
+          moving().forEach(c => { const h = g.querySelector(`th.ch[data-ci="${c}"]`); if (h) h.classList.add('moving'); });
+          document.body.classList.add('dragging-col');
+          timer = setInterval(autoscroll, 40);
+        }
+        place(ev.clientX);
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+        clearInterval(timer);
+        if (!started) return;
+        document.body.classList.remove('dragging-col'); if (ind) ind.remove();
+        $$('th.moving', g).forEach(h => h.classList.remove('moving'));
+        this._noClick = true; setTimeout(() => { this._noClick = false; }, 0);
+        if (target !== null) App.moveColumns(t, moving(), target);
+      };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    });
     // column width: drag the right edge of a header; double-click it to fit the contents
     g.addEventListener('pointerdown', e => {
       const h = e.target.closest('.colrs'); if (!h || e.button !== 0) return;

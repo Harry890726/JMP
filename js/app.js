@@ -549,6 +549,12 @@ const App = {
         { label: 'Recode...', action: N(t => this.recode(t, this.selCol(t))) },
         { label: 'Modeling Type', submenu: () => this.active ? this.modelingTypeMenu(this.active, this.selCol(this.active)) : [] },
         '-', { label: 'Columns Viewer', action: this.launch('colviewer') },
+        { label: 'Reorder Columns', submenu: [
+          { label: 'Move Selected Columns to Start', action: N(t => t.selCols.size ? this.moveColumns(t, [...t.selCols], 0) : UI.alert('Select columns first.')) },
+          { label: 'Move Selected Columns to End', action: N(t => t.selCols.size ? this.moveColumns(t, [...t.selCols], t.columns.length) : UI.alert('Select columns first.')) },
+          { label: 'Reverse Order', action: N(t => this.reorderColumns(t, [...t.columns.keys()].reverse())) },
+          { label: 'Sort by Name', action: N(t => this.reorderColumns(t, [...t.columns.keys()].sort((a, b) => t.columns[a].name.localeCompare(t.columns[b].name, undefined, { numeric: true })))) },
+        ] },
         { label: 'Delete Columns', action: N(t => this.deleteColumns(t, [...t.selCols])) },
       ] },
       { label: 'DOE', items: [
@@ -596,6 +602,17 @@ const App = {
         { label: 'About StatLab Explorer', action: () => this.help('about') },
       ] },
     ];
+  },
+  moveColumns(t, cis, to) {
+    const perm = t.moveColumns(cis, to);
+    if (perm) this.applyColumnOrder(t, perm);
+  },
+  reorderColumns(t, order) { this.applyColumnOrder(t, t.reorder(order)); },
+  applyColumnOrder(t, perm) {
+    for (const r of this.reports) if (r.t === t) r.remapColumns(perm);
+    for (const w of WM.wins) if (w.kind === 'table' && w.table === t && w.view) w.view.colAnchor = undefined;
+    t.emit('structure');
+    status('Columns reordered');
   },
   layoutChanged() {
     for (const r of this.reports) r.render();

@@ -407,3 +407,11 @@ body.resizing-v, body.resizing-v * { cursor: row-resize !important; user-select:
 .grid.wraprows tbody td { vertical-align: top; padding-top: 3px; }
 .grid.wraprows .cw { white-space: normal; word-break: break-all; line-height: 16px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--rowlines, 2); line-clamp: var(--rowlines, 2); }
 .grid.wraprows thead th { height: 26px; }
+
+/* column reordering */
+.dt-grid { position: relative; }
+.colmove-ind { position: absolute; top: 0; width: 3px; height: 100%; min-height: 100%; background: var(--accent); z-index: 10; pointer-events: none; box-shadow: 0 0 0 1px #fff; }
+.grid thead th.ch.moving { background: linear-gradient(#cfe0fa, #a9c7f0); opacity: .75; }
+body.dragging-col, body.dragging-col * { cursor: grabbing !important; user-select: none !important; }
+.collist li.dropbefore { box-shadow: inset 0 2px 0 var(--accent); }
+.collist li.dropafter { box-shadow: inset 0 -2px 0 var(--accent); }
