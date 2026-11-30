@@ -3,7 +3,7 @@
 
 function scatterMatrix(ctx, cis, rows, { ell = false, size } = {}) {
   const t = ctx.t, k = cis.length;
-  const cs = size || Math.max(80, Math.min(150, Math.floor(620 / k)));
+  const cs = Math.round((size || Math.max(80, Math.min(150, Math.floor(620 / k)))) * Plot.scale());
   const pad = 4, ml = 4, W = k * cs, H = k * cs;
   const data = cis.map(ci => t.vals(ci, rows));
   const rng = data.map(v => { const tk = Plot.ticks(S.min(v), S.max(v), 4); return [tk.lo, tk.hi]; });

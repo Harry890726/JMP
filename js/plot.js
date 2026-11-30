@@ -27,7 +27,8 @@ const Plot = (() => {
    * o.x / o.y: {min,max} for continuous or {levels:[...]} for categorical; optional ticks
    */
   function frame(o) {
-    const W = o.w ?? 400, H = o.h ?? 280;
+    const sc = o.noScale ? 1 : Plot.scale();
+    const W = Math.round((o.w ?? 400) * sc), H = Math.round((o.h ?? 280) * sc);
     const xcat = !!o.x.levels, ycat = !!o.y.levels;
     const rot = xcat && o.x.levels.length > 6;
     const ml = o.ml ?? (o.noYAxis ? 10 : 58), mr = o.mr ?? 14, mt = o.mt ?? 10, mb = o.mb ?? (o.noXAxis ? 8 : rot ? 64 : 42);
@@ -145,5 +146,6 @@ const Plot = (() => {
     return { edges, bw };
   }
 
-  return { niceNum, ticks, frame, pt, line, hline, vline, bar, boxStats, boxPlot, legend, bins };
+  const scale = () => { const v = +Prefs.get('plotScale'); return v > 0 ? v : 1.3; };
+  return { scale, niceNum, ticks, frame, pt, line, hline, vline, bar, boxStats, boxPlot, legend, bins };
 })();

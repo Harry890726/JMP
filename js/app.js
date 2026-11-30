@@ -611,6 +611,12 @@ const App = {
         { label: 'Control Chart', submenu: ['IR', 'XBar & R', 'XBar & S', 'P'].map(c => ({ label: c, action: this.launch('control', c) })) },
       ] },
       { label: 'Window', items: () => [
+        { label: 'Graph Size', submenu: [
+          ...[[1, '100% (original)'], [1.3, '130% (default)'], [1.6, '160%'], [2, '200%']].map(([v, lab]) => ({ label: lab, checked: Math.abs(Plot.scale() - v) < 0.001, action: () => { Prefs.set('plotScale', v); this.layoutChanged(); status(`Graphs now ${Math.round(v * 100)}%`); } })),
+          { label: 'Custom...', action: () => UI.prompt('Graph Size', [{ key: 'v', label: 'Size in percent (60–300)', type: 'number', value: Math.round(Plot.scale() * 100) }]).then(v => { if (v && v.v > 0) { Prefs.set('plotScale', Math.max(0.6, Math.min(3, v.v / 100))); this.layoutChanged(); } }) },
+          '-',
+          { label: 'Open Graph Builder Maximized', checked: Prefs.get('gbMax') !== false, action: () => Prefs.set('gbMax', Prefs.get('gbMax') === false) },
+        ] },
         { label: 'Full Screen', key: 'Ctrl+Shift+F', checked: !!document.fullscreenElement, action: () => this.toggleFullScreen() },
         { label: 'Open New Windows Maximized', checked: !!Prefs.get('maxWin'), action: () => Prefs.set('maxWin', !Prefs.get('maxWin')) },
         { label: 'Maximize All Windows', action: () => WM.wins.forEach(w => { if (w.kind !== 'home') w.el.classList.add('maximized'); }) },

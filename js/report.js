@@ -51,8 +51,10 @@ class Report {
     this.t = table; this.pname = platform; this.platform = Platforms[platform]; this.spec = spec;
     this.opts = { ...(this.platform.defaults || {}), ...opts }; this.closed = new Set(); this.open = new Set(); this.menus = {};
     const title = `${table.name} - ${this.platform.title(spec, table)}${spec.by ? ` (${spec.by.label})` : ''}`;
-    this.win = WM.create({ title, kind: 'report', table, w: this.platform.w || 720, h: this.platform.h || 560, icon: ICONS.report, onFocus: () => App.setActive(table), onClose: () => this.dispose() });
+    const sc = Math.max(1, Math.min(1.6, Plot.scale()));
+    this.win = WM.create({ title, kind: 'report', table, w: Math.round((this.platform.w || 720) * sc), h: Math.round((this.platform.h || 560) * sc), icon: ICONS.report, onFocus: () => App.setActive(table), onClose: () => this.dispose() });
     this.win.report = this;
+    if (platform === 'graphbuilder' && Prefs.get('gbMax') !== false) this.win.el.classList.add('maximized');
     this.body = this.win.body; this.body.classList.add('report');
     this.unsub = table.on(kind => { if (this._rt) return; this._rt = requestAnimationFrame(() => { this._rt = null; this.render(); }); });
     this.bind();
