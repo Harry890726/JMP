@@ -25,6 +25,7 @@ const WM = {
     };
     obj.setTitle(title);
     this.wins.push(obj);
+    if (Prefs.get('maxWin') && kind !== 'home') win.classList.add('maximized');
     win.addEventListener('pointerdown', () => this.focus(obj), true);
     $('.win-btns', win).addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;

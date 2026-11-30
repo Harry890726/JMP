@@ -18,7 +18,7 @@ class TableView {
   build() {
     const b = this.win.body;
     b.innerHTML = `<div class="dt">
-      <div class="dt-side">
+      <div class="dt-side"><div class="splitter" data-split="dtside" title="Drag to resize · double-click to reset"></div>
         <div class="pnl"><div class="pnl-h"><span class="tri">&#9662;</span><span class="hot" data-m="table"></span><span class="pnl-title tname"></span></div><div class="pnl-b tinfo"></div></div>
         <div class="pnl grow"><div class="pnl-h"><span class="tri">&#9662;</span><span class="pnl-title ccount"></span></div><div class="pnl-b"><ul class="collist"></ul></div></div>
         <div class="pnl"><div class="pnl-h"><span class="tri">&#9662;</span><span class="pnl-title">Rows</span></div><div class="pnl-b rinfo"></div></div>

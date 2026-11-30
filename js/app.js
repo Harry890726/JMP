@@ -576,6 +576,11 @@ const App = {
         { label: 'Control Chart', submenu: ['IR', 'XBar & R', 'XBar & S', 'P'].map(c => ({ label: c, action: this.launch('control', c) })) },
       ] },
       { label: 'Window', items: () => [
+        { label: 'Full Screen', key: 'Ctrl+Shift+F', checked: !!document.fullscreenElement, action: () => this.toggleFullScreen() },
+        { label: 'Open New Windows Maximized', checked: !!Prefs.get('maxWin'), action: () => Prefs.set('maxWin', !Prefs.get('maxWin')) },
+        { label: 'Maximize All Windows', action: () => WM.wins.forEach(w => { if (w.kind !== 'home') w.el.classList.add('maximized'); }) },
+        { label: 'Reset Panel Widths', action: () => { Object.keys(SPLITS).forEach(k => Prefs.setWidth(k, null)); applyWidths(); this.layoutChanged(); } },
+        '-',
         { label: 'Cascade', action: () => WM.arrange('cascade') }, { label: 'Tile', action: () => WM.arrange('tile') },
         { label: 'Show/Hide Window List', action: () => $('#home').classList.toggle('hidden') },
         { label: 'Close All Reports', action: () => WM.closeAll(w => !!w.report) },
@@ -590,6 +595,22 @@ const App = {
         { label: 'About StatLab Explorer', action: () => this.help('about') },
       ] },
     ];
+  },
+  layoutChanged() {
+    for (const r of this.reports) r.render();
+    for (const w of WM.wins) if (w.view) w.view.renderBody(true);
+  },
+  toggleFullScreen() {
+    const d = document;
+    if (d.fullscreenElement || d.webkitFullscreenElement) { (d.exitFullscreen || d.webkitExitFullscreen).call(d); return; }
+    const el2 = d.documentElement, req = el2.requestFullscreen || el2.webkitRequestFullscreen;
+    const fail = () => {
+      // fall back to a "focus mode": hide the window list and maximize windows
+      $('#home').classList.add('hidden'); WM.wins.forEach(w => { if (w.kind !== 'home') w.el.classList.add('maximized'); });
+      UI.alert('This view does not allow full screen, so the window list was hidden and windows were maximized instead.<br><br><span class="small mut">For true full screen, open the page in its own browser tab (or press F11 in your browser).</span>', 'Full Screen');
+    };
+    if (!req) return fail();
+    try { const pr = req.call(el2); if (pr && pr.catch) pr.catch(fail); } catch (e) { fail(); }
   },
   selCol(t) { return t.selCols.size ? [...t.selCols][0] : (t.columns.length ? 0 : -1); },
   buildMenubar() {
@@ -613,7 +634,8 @@ const App = {
       B(TB.dist, 'Distribution', this.launch('distribution')), B(TB.fxy, 'Fit Y by X', this.launch('fitxy')), B(TB.fm, 'Fit Model', this.launch('fitmodel')),
       B(TB.tab, 'Tabulate', this.launch('tabulate')), B(TB.gb, 'Graph Builder', this.launch('graphbuilder')), B(TB.cc, 'Control Chart', this.launch('control', 'IR')), '|',
       B(TB.newcol, 'New Column', this.need(t => this.newColumn(t))), B(TB.sel, 'Select Where', this.need(t => this.selectWhere(t))), '|',
-      B(TB.casc, 'Cascade Windows', () => WM.arrange('cascade')), B(TB.tile, 'Tile Windows', () => WM.arrange('tile')),
+      B(TB.casc, 'Cascade Windows', () => WM.arrange('cascade')), B(TB.tile, 'Tile Windows', () => WM.arrange('tile')), '|',
+      B(TB.side, 'Show/Hide Window List', () => { $('#home').classList.toggle('hidden'); this.layoutChanged(); }), B(TB.full, 'Full Screen (Ctrl+Shift+F)', () => this.toggleFullScreen()),
     ];
     const tb = $('#toolbar');
     items.forEach(it => {
@@ -672,7 +694,10 @@ Concat(:sex, "-", Char(:age))
 RandomNormal(0, 1)</pre>`, 'Formula Functions');
   },
   init() {
+    applyWidths();
     this.buildMenubar(); this.buildToolbar();
+    document.addEventListener('fullscreenchange', () => { setTimeout(() => this.layoutChanged(), 150); status(document.fullscreenElement ? 'Full screen — press Esc to exit' : 'Ready'); });
+    document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'F' || e.key === 'f')) { e.preventDefault(); this.toggleFullScreen(); } }, true);
     $('#fileinput').addEventListener('change', e => { this.openFiles([...e.target.files]); e.target.value = ''; });
     const ws = $('#workspace');
     ws.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); ws.classList.add('dropping'); } });
@@ -711,6 +736,8 @@ const TB = {
   newcol: '<svg viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="14" fill="#fff" stroke="#555"/><rect x="11" y="3" width="6" height="14" fill="#e6f3e7" stroke="#2e9a3a"/><path d="M14 7v6M11 10h6" stroke="#2e9a3a" stroke-width="1.5"/></svg>',
   sel: '<svg viewBox="0 0 20 20"><circle cx="8" cy="8" r="5" fill="none" stroke="#555" stroke-width="1.6"/><path d="M12 12l5 5" stroke="#555" stroke-width="2"/></svg>',
   casc: '<svg viewBox="0 0 20 20"><rect x="2" y="2" width="10" height="8" fill="#fff" stroke="#555"/><rect x="5" y="5" width="10" height="8" fill="#fff" stroke="#555"/><rect x="8" y="8" width="10" height="8" fill="#cfe0f5" stroke="#555"/></svg>',
+  side: '<svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="1" fill="#fff" stroke="#555"/><rect x="2" y="3" width="5" height="14" fill="#cfe0f5" stroke="#555"/></svg>',
+  full: '<svg viewBox="0 0 20 20"><path d="M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5" fill="none" stroke="#333" stroke-width="1.8"/></svg>',
   tile: '<svg viewBox="0 0 20 20"><rect x="2" y="2" width="7" height="7" fill="#fff" stroke="#555"/><rect x="11" y="2" width="7" height="7" fill="#fff" stroke="#555"/><rect x="2" y="11" width="7" height="7" fill="#fff" stroke="#555"/><rect x="11" y="11" width="7" height="7" fill="#cfe0f5" stroke="#555"/></svg>',
 };
 

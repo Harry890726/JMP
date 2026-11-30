@@ -208,7 +208,7 @@ const LDF = {
     const menu = ctx.hot([{ label: 'Clear', action: () => { f.conds.forEach(c => { if (c.type === 'range') { c.lo = c.min; c.hi = c.max; } else { c.sel = []; c.q = ''; } }); rep.render(); } },
       { label: 'Add Filter Columns...', action: () => LDF.addDialog(rep) }, '-', { label: 'Remove Local Data Filter', action: () => { rep.ldf = null; rep.render(); } },
       { label: 'Select Matching Rows in Table', action: () => rep.t.select(ctx.rows) }]);
-    return `<div class="ldf"><div class="ldf-h">${menu}<span>Local Data Filter</span></div>
+    return `<div class="ldf"><div class="splitter" data-split="ldf" title="Drag to resize · double-click to reset"></div><div class="ldf-h">${menu}<span>Local Data Filter</span></div>
       <div class="ldf-n small"><b>${ctx.rows.length.toLocaleString()}</b> of ${ctx.baseRows.length.toLocaleString()} rows match</div>
       ${conds || '<div class="small mut" style="padding:6px">No filter columns yet.</div>'}
       <button class="btn sm" data-ldf="add">+ Add Filter Columns</button></div>`;

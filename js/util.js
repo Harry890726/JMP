@@ -131,3 +131,39 @@ function typeIcon(mt) {
   if (mt === 'ordinal') return '<svg class="mti" viewBox="0 0 12 12"><rect x="1" y="7" width="2.6" height="4" fill="#2e9a3a"/><rect x="4.7" y="4" width="2.6" height="7" fill="#2e9a3a"/><rect x="8.4" y="1" width="2.6" height="10" fill="#2e9a3a"/></svg>';
   return '<svg class="mti" viewBox="0 0 12 12"><rect x="1" y="2" width="2.6" height="9" fill="#d9412b"/><rect x="4.7" y="5" width="2.6" height="6" fill="#d9412b"/><rect x="8.4" y="3" width="2.6" height="8" fill="#d9412b"/></svg>';
 }
+
+/* ---------------- layout preferences (per browser) ---------------- */
+const Prefs = (() => {
+  let p = {};
+  try { p = JSON.parse(localStorage.getItem('statlab.prefs') || '{}') || {}; } catch (e) { p = {}; }
+  p.w = p.w || {};
+  return {
+    get: k => p[k], set(k, v) { p[k] = v; this.save(); },
+    width: (k, d) => p.w[k] || d,
+    setWidth(k, v) { if (v === null) delete p.w[k]; else p.w[k] = v; this.save(); },
+    save() { try { localStorage.setItem('statlab.prefs', JSON.stringify(p)); } catch (e) { /* storage unavailable */ } },
+  };
+})();
+const SPLITS = { home: { def: 196, min: 120, max: 520 }, dtside: { def: 200, min: 120, max: 600 }, gbcols: { def: 210, min: 150, max: 560 }, ldf: { def: 230, min: 170, max: 560 } };
+function applyWidths() { for (const [k, v] of Object.entries(SPLITS)) document.documentElement.style.setProperty(`--${k}-w`, Prefs.width(k, v.def) + 'px'); }
+/** Drag handles (.splitter[data-split]) on the right edge of side panels */
+document.addEventListener('pointerdown', e => {
+  const h = e.target.closest('.splitter'); if (!h || e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation();
+  const key = h.dataset.split, cfg = SPLITS[key], panel = h.parentElement;
+  const x0 = e.clientX, w0 = panel.getBoundingClientRect().width;
+  document.body.classList.add('resizing'); h.classList.add('on');
+  const move = ev => { const w = Math.round(Math.max(cfg.min, Math.min(cfg.max, w0 + ev.clientX - x0))); document.documentElement.style.setProperty(`--${key}-w`, w + 'px'); };
+  const up = ev => {
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+    document.body.classList.remove('resizing'); h.classList.remove('on');
+    const w = Math.round(Math.max(cfg.min, Math.min(cfg.max, w0 + ev.clientX - x0)));
+    Prefs.setWidth(key, w);
+    if (typeof App !== 'undefined') App.layoutChanged();
+  };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+}, true);
+document.addEventListener('dblclick', e => {
+  const h = e.target.closest('.splitter'); if (!h) return;
+  Prefs.setWidth(h.dataset.split, null); applyWidths(); if (typeof App !== 'undefined') App.layoutChanged();
+});

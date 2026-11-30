@@ -138,7 +138,7 @@ Platforms.graphbuilder = {
     const legendBottom = o.legendPos === 'Bottom';
     const legend = show.legend ? graph.legend : '';
     const body = `<div class="gb ${control ? '' : 'done'}">
-      ${control ? `<div class="gb-cols"><div class="gb-h">Variables <span class="mut small">(${t.columns.length})</span></div><ul>${t.columns.map((c, i) => `<li draggable="true" data-ci="${i}" title="${esc(c.name)}">${typeIcon(c.modelingType)}<span>${esc(c.name)}</span></li>`).join('')}</ul>
+      ${control ? `<div class="gb-cols"><div class="splitter" data-split="gbcols" title="Drag to resize · double-click to reset"></div><div class="gb-h">Variables <span class="mut small">(${t.columns.length})</span></div><ul>${t.columns.map((c, i) => `<li draggable="true" data-ci="${i}" title="${esc(c.name)}">${typeIcon(c.modelingType)}<span>${esc(c.name)}</span></li>`).join('')}</ul>
         <div class="gb-btns"><button class="btn" data-action="gbreset">Start Over</button><button class="btn primary" data-action="gbdone">Done</button></div>
         ${this.propsPanel(ctx, els)}</div>` : ''}
       <div class="gb-main">
@@ -411,7 +411,7 @@ Platforms.graphbuilder = {
     if (rows.length > sampleN) notes.push(`showing a sample of ~${sampleN.toLocaleString()} of ${rows.length.toLocaleString()} points`);
     // draw panels
     const fit = o.fit || 'Auto';
-    const availW = Math.max(300, (R.body.clientWidth || 1000) - (o.done ? 200 : 500) - (R.ldf ? 250 : 0) - (o.done ? 0 : 0));
+    const availW = Math.max(300, (R.body.clientWidth || 1000) - (o.done ? 200 : Prefs.width('gbcols', 210) + 300) - (R.ldf ? Prefs.width('ldf', 230) + 24 : 0));
     const availH = Math.max(240, (R.body.clientHeight || 600) - (o.done ? 120 : 190) - (PG.npages > 1 ? 30 : 0));
     let W, Hh;
     if (fit === 'Off') { W = o.w || 640; Hh = o.h || 440; }

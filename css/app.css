@@ -22,7 +22,7 @@ button { font: inherit; }
 
 /* ---- main layout ---- */
 #main { flex: 1; display: flex; min-height: 0; }
-#home { width: 196px; background: var(--panel); border-right: 1px solid var(--line); overflow: auto; flex: none; }
+#home { width: var(--home-w, 196px); background: var(--panel); border-right: 1px solid var(--line); overflow: auto; flex: none; position: relative; }
 #home.hidden { display: none; }
 .home-h { font-weight: 600; padding: 7px 10px; border-bottom: 1px solid var(--line2); background: linear-gradient(var(--olh1), var(--olh2)); }
 .wl-item { display: flex; align-items: center; gap: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -120,7 +120,7 @@ button { font: inherit; }
 
 /* ---- data table window ---- */
 .dt { display: flex; height: 100%; }
-.dt-side { width: 200px; flex: none; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; overflow: hidden; }
+.dt-side { width: var(--dtside-w, 200px); position: relative; flex: none; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; overflow: hidden; }
 .pnl { border-bottom: 1px solid var(--line2); display: flex; flex-direction: column; min-height: 0; }
 .pnl.grow { flex: 1; }
 .pnl-h { display: flex; align-items: center; gap: 4px; padding: 4px 6px; font-weight: 600; background: linear-gradient(var(--olh1), var(--olh2)); cursor: default; user-select: none; }
@@ -326,7 +326,7 @@ svg.plot { display: block; overflow: visible; user-select: none; font-family: va
 /* local data filter */
 .ldf-wrap { display: flex; gap: 10px; align-items: flex-start; }
 .ldf-main { flex: 1; min-width: 0; }
-.ldf { width: 230px; flex: none; border: 1px solid #d3dae3; border-radius: 4px; background: #fafbfc; padding: 0 0 8px; position: sticky; top: 0; max-height: calc(100vh - 160px); overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.ldf { width: var(--ldf-w, 230px); flex: none; border: 1px solid #d3dae3; border-radius: 4px; background: #fafbfc; padding: 0 0 8px; position: sticky; top: 0; max-height: calc(100vh - 160px); overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .ldf-h { display: flex; align-items: center; gap: 4px; padding: 4px 6px; font-weight: 600; background: linear-gradient(var(--olh1), var(--olh2)); border-bottom: 1px solid #d3dae3; }
 .ldf-n { padding: 0 8px; }
 .ldf-c { border-top: 1px solid #e3e8ef; padding: 6px 8px 2px; display: flex; flex-direction: column; gap: 4px; }
@@ -361,7 +361,7 @@ svg.plot { display: block; overflow: visible; user-select: none; font-family: va
 .gb-grad { height: 10px; width: 120px; border-radius: 2px; border: 1px solid #ccd; }
 .gb-gradl { display: flex; justify-content: space-between; width: 120px; }
 .gb-foot { margin: 4px 0 0 30px; }
-.gb-cols { width: 210px; }
+.gb-cols { width: var(--gbcols-w, 210px); position: relative; padding-right: 6px; }
 .gb-cols ul { max-height: 260px; }
 .gb-props { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 .gbp { border: 1px solid #d3dae3; border-radius: 3px; background: #fafbfc; }
@@ -380,3 +380,13 @@ svg.plot { display: block; overflow: visible; user-select: none; font-family: va
 .gb.done .gb-area { grid-template-columns: auto minmax(0, auto); grid-template-areas: "plot side" "legb legb"; }
 .gb-page { margin-bottom: 10px; }
 .gb-pageh { font-weight: 600; font-size: 12.5px; padding: 3px 8px; margin: 0 0 4px 30px; background: #e9edf2; border: 1px solid #d3dae3; border-radius: 3px; display: inline-block; }
+
+/* resizable side panels */
+.splitter { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 6; }
+.splitter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; transition: background .15s; }
+.splitter:hover::after, .splitter.on::after { background: var(--accent); width: 2px; left: 2px; }
+.gb-cols .splitter { right: -4px; }
+.ldf .splitter { right: 0; }
+body.resizing, body.resizing * { cursor: col-resize !important; user-select: none !important; }
+#home .splitter { position: absolute; }
+#home { overflow-x: hidden; }
