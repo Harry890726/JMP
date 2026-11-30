@@ -54,6 +54,11 @@ const App = {
       { label: 'Color or Mark by Column', action: () => this.colorBy(t, ci) },
       '-',
       { label: 'Distribution', action: () => new Report(t, 'distribution', { y: t.selCols.size ? [...t.selCols] : [ci] }) },
+      { label: 'Copy Columns', key: 'Ctrl+C', action: () => this.copyColumns(t, t.selCols.size ? [...t.selCols].sort((a, b) => a - b) : [ci]) },
+      { label: 'Paste Into Columns', key: 'Ctrl+V', disabled: () => !this.colClip, action: () => this.pasteIntoColumns(t, t.selCols.size ? [...t.selCols].sort((a, b) => a - b) : [ci], '') },
+      { label: 'Paste as New Columns', disabled: () => !this.colClip, action: () => this.pasteAsNewColumns(t, '', (t.selCols.size ? Math.max(...t.selCols) : ci) + 1) },
+      { label: 'Duplicate Columns', action: () => this.duplicateColumns(t, t.selCols.size ? [...t.selCols].sort((a, b) => a - b) : [ci]) },
+      '-',
       { label: 'Insert Columns', action: () => { t.addColumn({ name: 'Column', at: ci }); t.selCols.clear(); t.emit('structure'); } },
       { label: 'Delete Columns', action: () => this.deleteColumns(t, t.selCols.size ? [...t.selCols] : [ci]) },
     ];
@@ -70,6 +75,14 @@ const App = {
     const u = this.undoStack.pop();
     if (!u) { status('Nothing to undo'); return; }
     const t = u.t;
+    if (u.addCols) {
+      const idx = u.addCols.map(nm => t.colIndex(nm)).filter(i => i >= 0);
+      const del = new Set(idx), perm = t.columns.map((_, i) => (del.has(i) ? undefined : i - idx.filter(d => d < i).length));
+      t.deleteColumns(idx);
+      for (const r of this.reports) if (r.t === t) r.remapColumns(perm);
+      if (u.trunc !== undefined && t.nrows > u.trunc) t.deleteRows(Array.from({ length: t.nrows - u.trunc }, (_, i) => u.trunc + i));
+      t.emit('structure'); status(`Undid: ${u.label}`); return;
+    }
     if (u.order) {
       // undo a row move: put rows back in their previous order
       t.reorderRows(u.order); t.emit('data'); status(`Undid: ${u.label}`); return;
@@ -534,6 +547,10 @@ const App = {
       { label: 'Edit', items: [
         { label: 'Undo', key: 'Ctrl+Z', disabled: () => !this.undoStack.length, action: () => this.undo() },
         '-',
+        { label: 'Copy Columns', disabled: () => !this.active || !this.active.selCols.size, action: N(t => this.copyColumns(t)) },
+        { label: 'Paste as New Columns', disabled: () => !this.colClip, action: N(t => this.pasteAsNewColumns(t, '')) },
+        { label: 'Paste Into Selected Columns', disabled: () => !this.colClip || !this.active || !this.active.selCols.size, action: N(t => this.pasteIntoColumns(t, [...t.selCols].sort((a, b) => a - b), '')) },
+        '-',
         { label: 'Replace Values...', key: 'Ctrl+F', action: N(t => this.replaceDialog(t)) },
         { label: 'Copy Rows (tab-delimited)', key: 'Ctrl+C', action: N(t => this.copyRows(t)) },
         { label: 'Select All Rows', key: 'Ctrl+A', action: N(t => t.select([...t.rows.keys()])) },
@@ -612,6 +629,87 @@ const App = {
         { label: 'About StatLab Explorer', action: () => this.help('about') },
       ] },
     ];
+  },
+  // ---------------- whole-column clipboard ----------------
+  colClip: null,
+  copyColumns(t, cis = [...t.selCols].sort((a, b) => a - b)) {
+    if (!cis.length) return UI.alert('Select one or more columns first (click the column headers).');
+    const cols = cis.map(ci => { const c = t.columns[ci]; return { name: c.name, dataType: c.dataType, modelingType: c.modelingType, formula: c.formula, levelOrder: c.levelOrder, width: c.width, values: c.values.slice() }; });
+    const n = t.nrows;
+    const parts = [cols.map(c => c.name).join('\t') + '\n'];
+    for (let r0 = 0; r0 < n; r0 += 20000) {
+      const lines = [];
+      for (let r = r0; r < Math.min(n, r0 + 20000); r++) lines.push(cols.map(c => { const v = c.values[r]; return DataTable.isMissing(v) ? '' : String(v); }).join('\t'));
+      parts.push(lines.join('\n') + '\n');
+    }
+    const text = parts.join('');
+    this.colClip = { cols, text, from: t };
+    let sys = false;
+    if (text.length < 50e6) try { navigator.clipboard.writeText(text).then(() => {}, () => {}); sys = true; } catch (e) { sys = false; }
+    status(`Copied ${cols.length} column(s) × ${n.toLocaleString()} rows${sys ? '' : ' (inside this page)'} · select columns and Ctrl+V to paste into them, or right-click a header ▸ Paste as New Columns`);
+  },
+  /** Columns from the in-page clipboard, or parsed from clipboard text (first line = header when it is not all numbers) */
+  clipColumns(text) {
+    const c = this.colClip;
+    if (c && (!text || text.replace(/\r/g, '') === c.text || text.replace(/\r/g, '').trimEnd() === c.text.trimEnd())) return c.cols;
+    if (!text) return c ? c.cols : null;
+    const rows = DataTable.parseDelimited(text.includes('\t') ? text.replace(/,/g, '\u0000') : text).map(r => r.map(x => x.replace(/\u0000/g, ',')));
+    if (!rows.length) return null;
+    const head = rows[0], restNumeric = rows.length > 1 && rows.slice(1).every(r => r.every(x => x === '' || !isNaN(Number(x))));
+    const hasHeader = rows.length > 1 && head.some(x => x !== '' && isNaN(Number(x))) && (restNumeric || head.every(x => x !== ''));
+    const t = DataTable.fromRows(hasHeader ? rows : [head.map((_, i) => `Column ${i + 1}`), ...rows], 'clip');
+    return t.columns.map(c2 => ({ name: c2.name, dataType: c2.dataType, modelingType: c2.modelingType, formula: null, values: c2.values }));
+  },
+  pasteIntoColumns(t, targets, text) {
+    const cols = this.clipColumns(text);
+    if (!cols || !cols.length) return UI.alert('Nothing to paste. Copy one or more columns first (select headers, Ctrl+C).');
+    const n = Math.max(...cols.map(c => c.values.length));
+    const tg = targets.length >= cols.length ? targets : [...targets, ...Array.from({ length: cols.length - targets.length }, (_, i) => targets[targets.length - 1] + 1 + i)].filter(ci => ci < t.columns.length);
+    const bad = tg.filter(ci => t.columns[ci].formula);
+    if (bad.length) return UI.alert(`Cannot paste into formula column(s): <b>${bad.map(ci => esc(t.columns[ci].name)).join(', ')}</b>.`);
+    const oldN = t.nrows;
+    this.pushUndo(t, `Paste into ${tg.length} column(s)`, tg, null);
+    const u = this.undoStack[this.undoStack.length - 1];
+    if (n > t.nrows) { t.addRows(n - t.nrows); u.trunc = oldN; }
+    tg.forEach((ci, k) => {
+      const src = cols[k % cols.length], col = t.columns[ci];
+      const needText = col.dataType === 'numeric' && src.dataType !== 'numeric' && src.values.some(v => typeof v === 'string' && v.trim() !== '' && isNaN(Number(v)));
+      if (needText) t.setDataType(ci, 'character');
+      // overwrite only as many rows as were copied; rows below keep their values
+      for (let r = 0; r < Math.min(t.nrows, src.values.length); r++) col.values[r] = t.parseValue(col, src.values[r]);
+    });
+    t.emit('data');
+    status(`Pasted into ${tg.map(ci => t.columns[ci].name).join(', ')}. Ctrl+Z to undo.`);
+  },
+  pasteAsNewColumns(t, text, at) {
+    const cols = this.clipColumns(text);
+    if (!cols || !cols.length) return UI.alert('Nothing to paste. Copy one or more columns first (select headers, Ctrl+C).');
+    const n = Math.max(...cols.map(c => c.values.length));
+    const oldN = t.nrows;
+    if (n > t.nrows) t.addRows(n - t.nrows);
+    const added = [], oldLen = t.columns.length, dropped = [];
+    // a formula that refers to columns this table does not have is pasted as values
+    const formulaOk = f => { if (!f) return false; try { const fn = Formula.compile(t, f); for (let r = 0; r < Math.min(3, t.nrows); r++) fn(r); return true; } catch (e) { return false; } };
+    cols.forEach((c, k) => {
+      if (c.formula && !formulaOk(c.formula)) { dropped.push(c.name); c = { ...c, formula: null }; }
+      const vals = Array.from({ length: t.nrows }, (_, r) => (r < c.values.length ? c.values[r] : DataTable.missing(c.dataType)));
+      const nc = t.addColumn({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, values: vals, formula: c.formula, at: at === undefined ? undefined : at + k });
+      if (c.width) nc.width = c.width; if (c.levelOrder) nc.levelOrder = c.levelOrder;
+      added.push(nc.name);
+    });
+    if (at !== undefined && at < oldLen) { const k = added.length, perm = Array.from({ length: oldLen }, (_, i) => (i < at ? i : i + k)); for (const r of this.reports) if (r.t === t) r.remapColumns(perm); }
+    this.undoStack.push({ t, label: `Paste ${added.length} new column(s)`, addCols: added, trunc: n > oldN ? oldN : undefined, cols: [] });
+    if (this.undoStack.length > 20) this.undoStack.shift();
+    t.selCols = new Set(added.map(nm => t.colIndex(nm)));
+    t.emit('structure');
+    const f = cols.filter(c => c.formula).length - dropped.length;
+    status(`Added ${added.join(', ')}${f ? ` (${f} formula column(s) kept)` : ''}${dropped.length ? `; pasted as values (formula needs columns not in this table): ${dropped.join(', ')}` : ''}. Ctrl+Z to undo.`);
+  },
+  duplicateColumns(t, cis = [...t.selCols].sort((a, b) => a - b)) {
+    if (!cis.length) return UI.alert('Select one or more columns first.');
+    const keep = this.colClip; this.copyColumns(t, cis);
+    this.pasteAsNewColumns(t, '', Math.max(...cis) + 1);
+    this.colClip = keep || this.colClip;
   },
   moveRows(t, rows, to) {
     const order = t.rowOrderFor(rows, to);

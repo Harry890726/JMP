@@ -307,6 +307,7 @@ class TableView {
   }
   selectCol(ci, e) {
     const t = this.t;
+    if (this.cs) this.setCS(null);
     if (e.ctrlKey || e.metaKey) { t.selCols.has(ci) ? t.selCols.delete(ci) : t.selCols.add(ci); }
     else if (e.shiftKey && this.colAnchor !== undefined) { const a = Math.min(this.colAnchor, ci), z = Math.max(this.colAnchor, ci); for (let i = a; i <= z; i++) t.selCols.add(i); }
     else { const only = t.selCols.size === 1 && t.selCols.has(ci); t.selCols.clear(); if (!only) t.selCols.add(ci); }
@@ -508,6 +509,7 @@ class TableView {
       const r = +tr.dataset.r, c = +td.dataset.ci;
       if (e.shiftKey && this.cs) this.setCS({ r0: this.cs.r0, c0: this.cs.c0, r1: r, c1: c });
       else this.setCS({ r0: r, c0: c, r1: r, c1: c });
+      if (t.selCols.size) { t.selCols.clear(); $$('thead th.ch.sel', g).forEach(th => th.classList.remove('sel')); this.renderSide(); }
       const a = { r0: this.cs.r0, c0: this.cs.c0 };
       this.dragLoop(ev => { const p = this.cellAt(ev.clientX, ev.clientY); if (p) this.setCS({ ...a, r1: p.r, c1: p.c }); }, () => {});
     });
@@ -569,13 +571,24 @@ class TableView {
 
 document.addEventListener('keydown', e => {
   if (e.target.matches && e.target.matches('input,textarea,select') || document.querySelector('.overlay')) return;
-  const w = WM.active; if (!w || w.kind !== 'table' || !w.view || !w.view.cs) return;
+  const w = WM.active; if (!w || w.kind !== 'table' || !w.view) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (!w.view.cs && w.table.selCols.size && mod && !e.shiftKey) {
+    if ((e.key === 'c' || e.key === 'C') && !window.getSelection().toString()) { e.preventDefault(); e.stopPropagation(); App.copyColumns(w.table); return; }
+    if (e.key === 'x' || e.key === 'X') { e.preventDefault(); e.stopPropagation(); App.copyColumns(w.table); App.deleteColumns(w.table, [...w.table.selCols]); return; }
+  }
+  if (!w.view.cs) return;
   if (w.view.onKey(e)) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 document.addEventListener('paste', e => {
   if (e.target.matches && e.target.matches('input,textarea') || document.querySelector('.overlay')) return;
-  const w = WM.active; if (!w || w.kind !== 'table' || !w.view || !w.view.cs) return;
-  const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || TableView.clip || '';
-  if (!text) return;
-  e.preventDefault(); w.view.pasteCells(text);
+  const w = WM.active; if (!w || w.kind !== 'table' || !w.view) return;
+  const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+  if (!w.view.cs) {
+    if (!w.table.selCols.size) return;
+    e.preventDefault(); App.pasteIntoColumns(w.table, [...w.table.selCols].sort((a, b) => a - b), text); return;
+  }
+  const t2 = text || TableView.clip || '';
+  if (!t2) return;
+  e.preventDefault(); w.view.pasteCells(t2);
 });
