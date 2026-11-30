@@ -52,7 +52,7 @@ Platforms.distribution = {
     let html = '';
     // ---- box plot (above) ----
     if (ctx.opt(K('box'), true)) {
-      const p = Plot.frame({ w: W, h: 56, x: xr, y: { min: 0, max: 1 }, noYAxis: true, noXAxis: true, ml: 58, grid: false, mb: 4, mt: 4 });
+      const p = Plot.frame({ w: W, h: 56, x: xr, y: { min: 0, max: 1 }, noYAxis: true, noXAxis: true, ml: 58, grid: false, mb: 4, mt: 4, xKey: col.name, yKey: '\u0000' });
       p.add(Plot.boxPlot(p, t, rows, vals, { center: (p.T + p.B) / 2, width: 20 }));
       html += `<div class="gwrap">${p.svg()}</div>`;
     }
@@ -63,7 +63,7 @@ Platforms.distribution = {
       const maxc = S.max(counts.map(c => c.length));
       let ymax = maxc * 1.08;
       if (ctx.opt(K('fitn'))) ymax = Math.max(ymax, n * bw * S.normPdf(m, m, sd) * 1.05);
-      const p = Plot.frame({ w: W, h: 230, x: xr, y: { min: 0, max: ymax, pad: false }, yLabel: ctx.opt(K('count'), true) ? 'Count' : '', ml: 58 });
+      const p = Plot.frame({ w: W, h: 230, x: xr, y: { min: 0, max: ymax, pad: false }, yLabel: ctx.opt(K('count'), true) ? 'Count' : '', ml: 58, xKey: col.name, yKey: 'Count' });
       counts.forEach((c, k) => { if (c.length) p.add(Plot.bar(t, p.X(edges[k]), p.Y(0), p.X(edges[k + 1]), p.Y(c.length), c)); });
       if (ctx.opt(K('fitn'))) {
         const pts = []; for (let i = 0; i <= 80; i++) { const x = p.xt.lo + (p.xt.hi - p.xt.lo) * i / 80; pts.push([p.X(x), p.Y(n * bw * S.normPdf(x, m, sd))]); }

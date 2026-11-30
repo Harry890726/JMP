@@ -144,7 +144,14 @@ const JSAPI = (() => {
   const wrap = v => (v instanceof DataTable ? new TableAPI(v) : Array.isArray(v) ? v.map(wrap) : v && v.constructor && v.constructor.name === 'ColRef' ? new ColumnAPI(v.dt, v.ci) : v);
 
   // analyses: platform launchers that accept column names
-  const report = (platform, tbl, spec, opts) => { const t = unwrap(tbl); const r = new Report(t, platform, spec, opts || {}); return r; };
+  let pendingAxes = null;
+  const report = (platform, tbl, spec, opts) => {
+    const t = unwrap(tbl); const r = new Report(t, platform, spec, opts || {});
+    if (pendingAxes) { if (pendingAxes.axes) Object.assign(r.axes, pendingAxes.axes); if (pendingAxes.marks) Object.assign(r.marks, pendingAxes.marks); pendingAxes = null; r.render(); }
+    return r;
+  };
+  /** every launcher accepts { axes: { Weight: { min, max, inc, refs: [{ v, label, color, style }] } }, marks: { "Weight|MPG": [{ x, y, label }] } } */
+  const withAxes = fn => (...a) => { const o = a.find(x => x && typeof x === 'object' && !Array.isArray(x) && (x.axes || x.marks) && !(x instanceof TableAPI)); pendingAxes = o ? { axes: o.axes, marks: o.marks } : null; try { return fn(...a); } finally { pendingAxes = null; } };
   const analyses = {
     distribution: (tbl, cols, o = {}) => { const t = unwrap(tbl); const y = colsOf(t, cols); const opts = {}; y.forEach(ci => { if (o.normalQuantile) opts[ci + ':nq'] = true; if (o.fitNormal) opts[ci + ':fitn'] = true; if (o.cdf) opts[ci + ':cdf'] = true; if (isNum(o.testMean)) opts[ci + ':mu0'] = o.testMean; }); return report('distribution', t, { y }, opts); },
     fitYbyX: (tbl, y, x, o = {}) => {
@@ -196,7 +203,7 @@ const JSAPI = (() => {
       /** newTable('name', { colA: [..], colB: [..] }) */
       newTable: (name = 'Untitled', data = {}) => { const t = new DataTable(name); const n = Math.max(0, ...Object.values(data).map(v => v.length)); t.addRows(n); const api = new TableAPI(t); for (const [k, v] of Object.entries(data)) api.addColumn(k, v); App.openTable(t); return api; },
       jsl: code => { const r = JSL.run(code, log); return wrap(r.value); },
-      stats: S, ...analyses,
+      stats: S, ...Object.fromEntries(Object.entries(analyses).map(([k, f]) => [k, withAxes(f)])),
       sleep: ms => new Promise(r => setTimeout(r, ms)),
     };
   }

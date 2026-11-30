@@ -343,7 +343,12 @@ const JSL = (() => {
     platform(key, args, dt) {
       dt = dt || this.dt || this.cur();
       const saved = this.dt; this.dt = dt;
-      try { const r = PLATFORMS[key].call(this, dt, args); return r; } finally { this.dt = saved; }
+      try {
+        const r = PLATFORMS[key].call(this, dt, args);
+        const ds = findCalls({ k: 'x', args }, 'dispatch');
+        if (ds.length) for (const rep of [].concat(r).filter(x => x instanceof Report)) { ds.forEach(d => AxisUI.fromDispatch(this, rep, d)); rep.render(); }
+        return r;
+      } finally { this.dt = saved; }
     }
     mkReports(dt, platform, spec, by, opts) {
       const out = [];
