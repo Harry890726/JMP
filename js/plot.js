@@ -65,6 +65,8 @@ const Plot = (() => {
     const rot = xcat && o.x.levels.length > 6;
     const xk = o.xKey ?? o.xLabel ?? '', yk = o.yKey ?? o.yLabel ?? '';
     const cx = axisCfg(xk), cy = axisCfg(yk);
+    const scopes = (o.scopes || []).filter(Boolean);
+    const scopedRefs = key => scopes.flatMap(s => ((Plot.cur && Plot.cur.axes && Plot.cur.axes[`${key}@${s}`]) || {}).refs || []);
     const ml = o.ml ?? (o.noYAxis ? 10 : 58), mr = o.mr ?? 14, mt = o.mt ?? 10, mb = o.mb ?? (o.noXAxis ? 8 : rot ? 64 : 42);
     const L = ml, R = W - mr, T = mt, B = H - mb;
     const p = { W, H, L, R, T, B, parts: [], under: [], over: [], o, xk, yk };
@@ -119,14 +121,14 @@ const Plot = (() => {
         refs += isX ? `<line x1="${pos}" x2="${pos}" y1="${T}" y2="${B}" stroke="${esc(col)}" stroke-width="${w}" ${dash ? `stroke-dasharray="${dash}"` : ''}/>` : `<line x1="${L}" x2="${R}" y1="${pos}" y2="${pos}" stroke="${esc(col)}" stroke-width="${w}" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`;
         if (r.label) refs += isX ? `<text class="reflab" x="${pos + 3}" y="${T + 11}" fill="${esc(col)}">${esc(r.label)}</text>` : `<text class="reflab" x="${R - 3}" y="${pos - 3}" text-anchor="end" fill="${esc(col)}">${esc(r.label)}</text>`;
       };
-      if (p.xt) (cx.refs || []).forEach(r => refLine(r, true));
-      if (p.yt) (cy.refs || []).forEach(r => refLine(r, false));
-      const marks = Plot.cur && Plot.cur.marks && Plot.cur.marks[`${xk}|${yk}`];
-      if (marks && p.xt && p.yt) for (const m of marks) {
+      if (p.xt) [...(cx.refs || []), ...scopedRefs(xk)].forEach(r => refLine(r, true));
+      if (p.yt) [...(cy.refs || []), ...scopedRefs(yk)].forEach(r => refLine(r, false));
+      const markLists = ['', ...scopes].map(s => { const k = `${xk}|${yk}` + (s ? '@' + s : ''); return { k, list: (Plot.cur && Plot.cur.marks && Plot.cur.marks[k]) || [] }; });
+      if (p.xt && p.yt) for (const { k: mkey, list: marks } of markLists) for (const m of marks) {
         const x = p.X(+m.x), y = p.Y(+m.y); if (!isFinite(x) || !isFinite(y) || x < L || x > R || y < T || y > B) continue;
         const col = m.color || '#8e44ad', s = 6;
         const shape = m.shape === 'square' ? `<rect x="${x - s}" y="${y - s}" width="${2 * s}" height="${2 * s}"/>` : m.shape === 'triangle' ? `<path d="M${x},${y - s - 1}L${x + s},${y + s - 1}L${x - s},${y + s - 1}Z"/>` : m.shape === 'cross' ? `<path d="M${x - s},${y - s}L${x + s},${y + s}M${x + s},${y - s}L${x - s},${y + s}" stroke-width="2.4"/>` : m.shape === 'circle' ? `<circle cx="${x}" cy="${y}" r="${s}"/>` : `<path d="M${x},${y - s - 1}L${x + s + 1},${y}L${x},${y + s + 1}L${x - s - 1},${y}Z"/>`;
-        refs += `<g class="refpt" fill="${esc(col)}" stroke="${esc(col)}" data-action="refpt" data-key="${esc(`${xk}|${yk}`)}" data-i="${marks.indexOf(m)}"><title>${esc(m.label || '')} (${fmt(+m.x, 6)}, ${fmt(+m.y, 6)})</title>${shape}</g>`;
+        refs += `<g class="refpt" fill="${esc(col)}" stroke="${esc(col)}" data-action="refpt" data-key="${esc(mkey)}" data-i="${marks.indexOf(m)}"><title>${esc(m.label || '')} (${fmt(+m.x, 6)}, ${fmt(+m.y, 6)})</title>${shape}</g>`;
         if (m.label) refs += `<text class="reflab" x="${x + 9}" y="${y - 7}" fill="${esc(col)}">${esc(m.label)}</text>`;
         if (m.guides) refs += `<line x1="${L}" x2="${x}" y1="${y}" y2="${y}" stroke="${esc(col)}" stroke-dasharray="3 3"/><line x1="${x}" x2="${x}" y1="${y}" y2="${B}" stroke="${esc(col)}" stroke-dasharray="3 3"/>`;
       }
@@ -155,7 +157,7 @@ const Plot = (() => {
         if (o.yLabel) ax += `<text class="axl" transform="translate(13,${(T + B) / 2}) rotate(-90)" text-anchor="middle">${esc(o.yLabel)}</text>`;
         if (p.yt) ax += `<rect class="axhit" data-axis="y" x="0" y="${T}" width="${L}" height="${B - T}"><title>Double-click for Axis Settings</title></rect>`;
       }
-      const geo = { L, R, T, B, xk, yk, x: p.xt ? { lo: p.xt.lo, hi: p.xt.hi, log: !!p.xt.log } : null, y: p.yt ? { lo: p.yt.lo, hi: p.yt.hi, log: !!p.yt.log } : null };
+      const geo = { L, R, T, B, xk, yk, scopes, x: p.xt ? { lo: p.xt.lo, hi: p.xt.hi, log: !!p.xt.log } : null, y: p.yt ? { lo: p.yt.lo, hi: p.yt.hi, log: !!p.yt.log } : null };
       return `<svg class="plot" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" data-geo="${esc(JSON.stringify(geo))}" ${attrs}>
         <defs><clipPath id="${p.clip}"><rect x="${L}" y="${T}" width="${R - L}" height="${B - T}"/></clipPath></defs>
         <rect class="plotbg" x="${L}" y="${T}" width="${R - L}" height="${B - T}"/>${g}${p.under.join('')}

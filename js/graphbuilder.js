@@ -425,7 +425,13 @@ Platforms.graphbuilder = {
     plan.forEach(({ p: P, prims }) => {
       const first = P.col === 0, last = P.row === nrow - 1 || (o.wrap !== undefined && P.row * ncol + P.col + ncol >= panels.length);
       const rot = xCat && xs.levels.length > 6;
-      const p = Plot.frame({ noScale: true, xKey: o.x !== undefined ? t.columns[o.x].name : '', yKey: yNum || yCat ? t.columns[o.y].name : countMode ? 'Count' : '', w: pw + (first ? 60 : 0) + (P.col === ncol - 1 ? 14 : 0), h: ph + (last ? (rot ? 64 : 42) : 0), x: xs, y: ys, ml: first ? 60 : 6, mb: last ? (rot ? 64 : 42) : 6, mt: 6, mr: P.col === ncol - 1 ? 18 : 6,
+      const pageTag = PG.page !== undefined && PG.page !== null && o.page !== undefined ? `${t.columns[o.page].name}=${PG.page}` : '';
+      const panelBits = [];
+      if (P.label !== undefined && o.wrap !== undefined) panelBits.push(`${t.columns[o.wrap].name}=${P.label}`);
+      if (P.gx !== undefined && P.gx !== null && o.gx !== undefined) panelBits.push(`${t.columns[o.gx].name}=${P.gx}`);
+      if (P.gy !== undefined && P.gy !== null && o.gy !== undefined) panelBits.push(`${t.columns[o.gy].name}=${P.gy}`);
+      const scopes = [pageTag, panelBits.length ? [pageTag, ...panelBits].filter(Boolean).join(' · ') : ''];
+      const p = Plot.frame({ noScale: true, scopes, xKey: o.x !== undefined ? t.columns[o.x].name : '', yKey: yNum || yCat ? t.columns[o.y].name : countMode ? 'Count' : '', w: pw + (first ? 60 : 0) + (P.col === ncol - 1 ? 14 : 0), h: ph + (last ? (rot ? 64 : 42) : 0), x: xs, y: ys, ml: first ? 60 : 6, mb: last ? (rot ? 64 : 42) : 6, mt: 6, mr: P.col === ncol - 1 ? 18 : 6,
         noXAxis: !last, noYAxis: !first || yNone, grid: show.grid, xLabel: last && show.xtitle && o.x !== undefined ? t.columns[o.x].name : '', yLabel: first && show.ytitle ? (yNum || yCat ? t.columns[o.y].name : countMode ? (els.some(e => e.stat && e.stat.startsWith('%')) ? 'Percent' : 'Count') : '') : '' });
       const PX = (u, off = 0) => p.xlev ? p.L + p.xb * (xs.levels.indexOf(String(u)) + 0.5 + off) : p.X(u);
       const PY = u => p.ylev ? p.Y(u) : p.Y(u);

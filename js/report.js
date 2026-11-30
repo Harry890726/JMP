@@ -101,7 +101,7 @@ class Report {
   }
   commonMenu() {
     const pf = this.platform;
-    const keys = [...(this._axKeys || [])].filter(k => k !== undefined);
+    const keys = [...(this._axKeys || [])].filter(k => k !== undefined && k !== '\u0000');
     return [
       { label: 'Axis Settings', disabled: !keys.length, submenu: keys.map(k => ({ label: k || '(unnamed axis)', action: () => AxisUI.open(this, k) })) },
       { label: 'Remove All Reference Lines and Points', disabled: !Object.values(this.axes).some(a => a.refs && a.refs.length) && !Object.values(this.marks).some(m => m.length), action: () => { Object.values(this.axes).forEach(a => { a.refs = []; }); this.marks = {}; this.render(); } },
@@ -120,7 +120,7 @@ class Report {
       const svg = e.target.closest('svg.plot'); if (!svg || !svg.dataset.geo) return;
       const hit = e.target.closest('.axhit');
       const geo = JSON.parse(svg.dataset.geo);
-      if (hit) { e.preventDefault(); AxisUI.open(this, hit.dataset.axis === 'x' ? geo.xk : geo.yk); return; }
+      if (hit) { e.preventDefault(); AxisUI.open(this, hit.dataset.axis === 'x' ? geo.xk : geo.yk, (geo.scopes || []).filter(Boolean)); return; }
       if (e.target.closest('[data-rows]') || e.target.closest('[data-action]')) return;
       const pt = AxisUI.dataAt(svg, geo, e); if (!pt) return;
       AxisUI.markDialog(this, `${geo.xk}|${geo.yk}`, -1, pt.x, pt.y);
@@ -130,14 +130,19 @@ class Report {
       const geo = JSON.parse(svg.dataset.geo); const pt = AxisUI.dataAt(svg, geo, e, true);
       e.preventDefault();
       const items = [];
-      if (pt && geo.x && geo.y) items.push({ label: `Add Reference Point at (${fmt(pt.x, 5)}, ${fmt(pt.y, 5)})...`, action: () => AxisUI.markDialog(this, `${geo.xk}|${geo.yk}`, -1, pt.x, pt.y) });
-      if (pt && geo.y) items.push({ label: `Add Horizontal Line at ${geo.yk || 'Y'} = ${fmt(pt.y, 5)}`, action: () => AxisUI.addRef(this, geo.yk, pt.y) });
-      if (pt && geo.x) items.push({ label: `Add Vertical Line at ${geo.xk || 'X'} = ${fmt(pt.x, 5)}`, action: () => AxisUI.addRef(this, geo.xk, pt.x) });
+      const sc = (geo.scopes || []).filter(Boolean);
+      const where = s => (s ? ` — only ${s}` : sc.length ? ' — all pages/panels' : '');
+      for (const s of ['', ...sc]) {
+        if (pt && geo.x && geo.y) items.push({ label: `Add Reference Point at (${fmt(pt.x, 5)}, ${fmt(pt.y, 5)})${where(s)}...`, action: () => AxisUI.markDialog(this, `${geo.xk}|${geo.yk}` + (s ? '@' + s : ''), -1, pt.x, pt.y) });
+        if (pt && geo.y) items.push({ label: `Add Horizontal Line at ${geo.yk || 'Y'} = ${fmt(pt.y, 5)}${where(s)}`, action: () => AxisUI.addRef(this, geo.yk, pt.y, s) });
+        if (pt && geo.x) items.push({ label: `Add Vertical Line at ${geo.xk || 'X'} = ${fmt(pt.x, 5)}${where(s)}`, action: () => AxisUI.addRef(this, geo.xk, pt.x, s) });
+        if (sc.length && s !== sc[sc.length - 1]) items.push('-');
+      }
       if (items.length) items.push('-');
-      if (geo.x) items.push({ label: `X Axis Settings (${geo.xk || 'X'})...`, action: () => AxisUI.open(this, geo.xk) });
-      if (geo.y) items.push({ label: `Y Axis Settings (${geo.yk || 'Y'})...`, action: () => AxisUI.open(this, geo.yk) });
-      const mk = this.marks[`${geo.xk}|${geo.yk}`];
-      if (mk && mk.length) items.push({ label: 'Remove Reference Points in This Graph', action: () => { delete this.marks[`${geo.xk}|${geo.yk}`]; this.render(); } });
+      if (geo.x) items.push({ label: `X Axis Settings (${geo.xk || 'X'})...`, action: () => AxisUI.open(this, geo.xk, sc) });
+      if (geo.y) items.push({ label: `Y Axis Settings (${geo.yk || 'Y'})...`, action: () => AxisUI.open(this, geo.yk, sc) });
+      const mkeys = ['', ...sc].map(s => `${geo.xk}|${geo.yk}` + (s ? '@' + s : '')).filter(k => this.marks[k] && this.marks[k].length);
+      if (mkeys.length) items.push({ label: 'Remove Reference Points in This Graph', action: () => { mkeys.forEach(k => delete this.marks[k]); this.render(); } });
       UI.menu(items, e.clientX, e.clientY);
     });
     b.addEventListener('change', e => { const x = e.target.closest('[data-ldf]'); if (x && this.ldf) LDF.onChange(this, x); });
@@ -301,13 +306,14 @@ const AxisUI = {
     const r = v => +Number(v).toPrecision(5);
     return { x: geo.x ? r(inv(geo.x, (s.x - geo.L) / (geo.R - geo.L))) : NaN, y: geo.y ? r(inv(geo.y, (geo.B - s.y) / (geo.B - geo.T))) : NaN };
   },
-  addRef(rep, key, v) {
-    const c = rep.axes[key] = rep.axes[key] || {};
+  addRef(rep, key, v, scope) {
+    const k = scope ? `${key}@${scope}` : key;
+    const c = rep.axes[k] = rep.axes[k] || {};
     c.refs = [...(c.refs || []), { v, label: fmt(v, 5), color: '#d9412b', style: 'dashed', width: 1.5 }];
     rep.render();
   },
   colorSel(name, val) { const opts = this.COLORS.some(c => c[0] === val) || !val ? this.COLORS : [[val, val], ...this.COLORS]; return `<select data-f="${name}">${opts.map(([c, l]) => `<option value="${c}" ${c === val ? 'selected' : ''}>${l}</option>`).join('')}</select>`; },
-  open(rep, key) {
+  open(rep, key, scopes = []) {
     const c = rep.axes[key] || {};
     const v = x => (isNum(x) ? x : '');
     const refRow = r => `<tr class="ax-ref"><td><input data-f="v" type="number" step="any" value="${v(+r.v)}"></td><td><input data-f="label" value="${esc(r.label || '')}" placeholder="label"></td><td>${this.colorSel('color', r.color || '#d9412b')}</td><td><select data-f="style">${this.STYLES.map(s => `<option ${s === (r.style || 'solid') ? 'selected' : ''}>${s}</option>`).join('')}</select></td><td><input data-f="width" type="number" min="0.5" max="6" step="0.5" value="${r.width || 1.5}"></td><td><button class="btn sm ax-del" title="Remove">✕</button></td></tr>`;
@@ -324,11 +330,13 @@ const AxisUI = {
         <label class="fchk"><input id="ax-mgrid" type="checkbox" ${c.minorGrid ? 'checked' : ''}> Minor grid lines</label>
       </div>
       <div class="lh" style="margin-top:10px">Reference lines</div>
-      <table class="rt ax-refs"><thead><tr><th class="l">Value</th><th class="l">Label</th><th class="l">Color</th><th class="l">Style</th><th class="l">Width</th><th></th></tr></thead><tbody>${(c.refs || []).map(refRow).join('')}</tbody></table>
-      <button class="btn sm ax-add">+ Add reference line</button>
+      ${['', ...scopes].map(s => `<div class="ax-scope" data-scope="${esc(s)}">${s ? `<div class="lh" style="margin-top:10px">Reference lines only for <b>${esc(s)}</b></div>` : scopes.length ? '<div class="small mut">All pages and panels:</div>' : ''}
+      <table class="rt ax-refs"><thead><tr><th class="l">Value</th><th class="l">Label</th><th class="l">Color</th><th class="l">Style</th><th class="l">Width</th><th></th></tr></thead><tbody>${(((s ? rep.axes[`${key}@${s}`] : c) || {}).refs || []).map(refRow).join('')}</tbody></table>
+      <button class="btn sm ax-add">+ Add reference line${s ? ' for this page/panel' : ''}</button></div>`).join('')}
     </div>`);
     content.addEventListener('click', e => {
-      if (e.target.closest('.ax-add')) { $('.ax-refs tbody', content).insertAdjacentHTML('beforeend', refRow({ label: '', color: '#d9412b', style: 'dashed', width: 1.5 })); const ins = $$('.ax-ref input[data-f="v"]', content); ins[ins.length - 1].focus(); }
+      const add = e.target.closest('.ax-add');
+      if (add) { const box = add.closest('.ax-scope'); $('.ax-refs tbody', box).insertAdjacentHTML('beforeend', refRow({ label: '', color: '#d9412b', style: 'dashed', width: 1.5 })); const ins = $$('.ax-ref input[data-f="v"]', box); ins[ins.length - 1].focus(); }
       const d = e.target.closest('.ax-del'); if (d) d.closest('tr').remove();
     });
     const num = (b, id) => { const x = $(id, b).value; return x === '' ? undefined : Number(x); };
@@ -337,7 +345,9 @@ const AxisUI = {
         { label: 'OK', primary: true, onClick: b => {
           const mn = num(b, '#ax-min'), mx = num(b, '#ax-max');
           if (isNum(mn) && isNum(mx) && mn >= mx) { UI.alert('Minimum must be smaller than Maximum.'); return false; }
-          const refs = $$('.ax-ref', b).map(tr => { const o = {}; $$('[data-f]', tr).forEach(i => { o[i.dataset.f] = i.value; }); o.v = Number(o.v); o.width = Number(o.width) || 1.5; return o; }).filter(r => isNum(r.v));
+          const readRefs = box => $$('.ax-ref', box).map(tr => { const o = {}; $$('[data-f]', tr).forEach(i => { o[i.dataset.f] = i.value; }); o.v = Number(o.v); o.width = Number(o.width) || 1.5; return o; }).filter(r => isNum(r.v));
+          let refs = [];
+          $$('.ax-scope', b).forEach(box => { const s = box.dataset.scope; const r = readRefs(box); if (!s) refs = r; else if (r.length) rep.axes[`${key}@${s}`] = { refs: r }; else delete rep.axes[`${key}@${s}`]; });
           rep.axes[key] = { min: mn, max: mx, inc: num(b, '#ax-inc'), minor: num(b, '#ax-minor'), dec: num(b, '#ax-dec'), log: $('#ax-log', b).checked, grid: $('#ax-grid', b).checked, minorGrid: $('#ax-mgrid', b).checked, refs };
           rep.render(); return true;
         } },
@@ -349,7 +359,7 @@ const AxisUI = {
   markDialog(rep, key, idx, x, y) {
     const list = rep.marks[key] = rep.marks[key] || [];
     const m = idx >= 0 ? list[idx] : { x, y, label: '', color: '#8e44ad', shape: 'diamond', guides: false };
-    const [xk, yk] = key.split('|');
+    const [xk, yk] = key.split('@')[0].split('|'); const scope = key.split('@')[1];
     const content = el(`<div class="form">
       <div class="ax-grid">
         <label>${esc(xk || 'X')}<input id="mk-x" type="number" step="any" value="${isNum(+m.x) ? +m.x : ''}"></label>
@@ -360,7 +370,7 @@ const AxisUI = {
         <label class="fchk"><input id="mk-g" type="checkbox" ${m.guides ? 'checked' : ''}> Guide lines to the axes</label>
       </div></div>`);
     UI.dialog({
-      title: idx >= 0 ? 'Edit Reference Point' : 'Add Reference Point', width: 460, content, buttons: [
+      title: (idx >= 0 ? 'Edit Reference Point' : 'Add Reference Point') + (scope ? ` — only ${scope}` : ''), width: 460, content, buttons: [
         { label: 'OK', primary: true, onClick: b => {
           const nx = Number($('#mk-x', b).value), ny = Number($('#mk-y', b).value);
           if (!isNum(nx) || !isNum(ny)) { UI.alert('Enter both coordinates.'); return false; }
