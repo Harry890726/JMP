@@ -415,7 +415,7 @@ const App = {
       if (/\.jmp$/i.test(f.name)) { UI.alert(`<b>${esc(f.name)}</b> is a JMP binary data file, which a web browser cannot read.<br><br>In JMP, open it and choose <b>File ▸ Save As</b> (or <b>File ▸ Export</b>) and save as <b>CSV</b>. Then open the CSV here. Scripts that use <code>Current Data Table()</code> or <code>Data Table("${esc(f.name.replace(/\.jmp$/i, ''))}")</code> will work on it.`, 'Cannot open .jmp file'); continue; }
       rd.onload = () => {
         try {
-          if (/\.jsl$/i.test(f.name)) { ScriptWin.open(f.name, rd.result); return; }
+          if (/\.(jsl|js|mjs)$/i.test(f.name)) { ScriptWin.open(f.name, rd.result); return; }
           if (/\.(xlsx|xlsm|xls|xlsb|ods)$/i.test(f.name)) {
             try { this.openExcel(f.name, rd.result); }
             catch (e) { if (/\.(xlsx|xlsm)$/i.test(f.name) && typeof fflate !== 'undefined') { console.warn(e); this.openExcelStream(f); } else throw e; }
@@ -531,7 +531,8 @@ const App = {
       { label: 'File', items: [
         { label: 'New Data Table', key: 'Ctrl+N', action: () => this.newTable() },
         { label: 'Open...', key: 'Ctrl+O', action: () => $('#fileinput').click() },
-        { label: 'New Script', key: 'Ctrl+T', action: () => ScriptWin.open() },
+        { label: 'New Script (JSL)', key: 'Ctrl+T', action: () => ScriptWin.open() },
+        { label: 'New JavaScript Script', action: () => ScriptWin.open('Untitled.js', '', 'js') },
         { label: 'Sample Data', submenu: Samples.names.map(n => ({ label: n, action: () => this.openSample(n) })) },
         { label: 'New Table from Clipboard', action: () => this.pasteTable() },
         '-',
@@ -625,6 +626,7 @@ const App = {
         { label: 'Getting Started', action: () => this.home() },
         { label: 'Formula Functions', action: () => this.help('formula') },
         { label: 'Scripting (JSL) Support', action: () => this.help('jsl') },
+        { label: 'JavaScript API', action: () => this.help('jsapi') },
         { label: 'Keyboard Shortcuts', action: () => this.help('keys') },
         { label: 'About StatLab Explorer', action: () => this.help('about') },
       ] },
@@ -826,6 +828,26 @@ const App = {
       <b>Platforms</b>: Distribution, Bivariate, Oneway, Contingency, Logistic, Fit Model, Graph Builder, Multivariate, Principal Components, Scatterplot Matrix, K Means Cluster, Hierarchical Cluster, Control Chart, Control Chart Builder, Pareto Plot, Process Capability, Tabulate — with their common options (Fit Line, Means/Anova, Normal Quantile Plot …).<br>
       <b>Language</b>: variables, = += ++, If, For, While, For Each Row, Try, lists { }, matrices [ ], :col, dt:col, :col[i], Column(), Data Table(), Current Data Table(), New Table(), Open() of an already-open table, Print, Show, Write, N Rows, N Items, Sum, Mean, Min, Max, Round, Concat, Substr, Word, Contains, Insert Into …<br><br>
       Not supported: .jmp binary files (export to CSV first), reading files from disk paths, dialogs (New Window, Dialog), databases, custom functions.</div>`, 'Scripting (JSL) Support');
+    if (k === 'jsapi') return UI.dialog({ title: 'JavaScript API', width: 760, buttons: [{ label: 'OK', primary: true }], content: `<div class="msg small jsapi-doc">
+      <p>Choose <b>JavaScript</b> in a script window (File ▸ New JavaScript Script, or open a <code>.js</code> file) and click <b>Run Script</b>. <code>await</code> works at the top level. Undo does not cover script changes, so try scripts on a copy of important data.</p>
+      <table class="rt"><tbody>
+      <tr><td><code>currentTable()</code> · <code>table("name")</code> · <code>tables()</code></td><td>get data tables</td></tr>
+      <tr><td><code>newTable("name", { a: [..], b: [..] })</code> · <code>openSample("Cars")</code></td><td>create / open tables</td></tr>
+      <tr><td><code>dt.name, dt.nrows, dt.ncols, dt.columnNames</code></td><td>table info</td></tr>
+      <tr><td><code>dt.col("x")</code> → <code>.values .mean() .sd() .min() .max() .sum() .median() .quantile(p) .count() .missing() .levels() .counts()</code></td><td>column values and statistics</td></tr>
+      <tr><td><code>col.set(i, v) · col.setValues([..]) · col.rename(n) · col.setModelingType("Nominal") · col.setType("character") · col.setFormula(":a*2")</code></td><td>change a column</td></tr>
+      <tr><td><code>dt.get(i, "x") · dt.set(i, "x", v) · dt.rows(n) · dt.row(i)</code></td><td>cells and rows (row index starts at 0)</td></tr>
+      <tr><td><code>dt.filter(row =&gt; row.x &gt; 5)</code> · <code>dt.map(fn)</code> · <code>dt.forEachRow(fn)</code></td><td>row-by-row work; <code>row.x</code> or <code>row["name with spaces"]</code></td></tr>
+      <tr><td><code>dt.addColumn("new", row =&gt; …)</code> · <code>dt.addColumn("f", { formula: ":a / :b" })</code></td><td>computed or live formula column</td></tr>
+      <tr><td><code>dt.select(rows|fn) · dt.exclude(rows|fn) · dt.hide(rows|fn) · dt.selectedRows() · dt.colorBy("x")</code></td><td>row states</td></tr>
+      <tr><td><code>dt.sort("x", desc) · dt.subset(rows, name) · dt.summary({group, stats, name}) · dt.stack(cols, {label, data})</code></td><td>table operations</td></tr>
+      <tr><td><code>dt.deleteColumns(..) · dt.addRows(n) · dt.deleteRows(rows) · dt.save("out.xlsx") · dt.toCSV()</code></td><td>edit / export</td></tr>
+      <tr><td><code>distribution(dt, cols, {normalQuantile, fitNormal, cdf, testMean})</code></td><td rowspan="3">open analyses (column names as strings)</td></tr>
+      <tr><td><code>fitYbyX(dt, y, x, {fitLine, polynomial, densityEllipse, anova, boxPlots, pairs})</code> · <code>fitModel(dt, y, ["a","b","a*b"])</code> · <code>multivariate(dt, cols)</code></td></tr>
+      <tr><td><code>graphBuilder(dt, {x, y, overlay, color, size, groupX, groupY, wrap, page, elements: ["points", {type:"bar", stat:"Mean", err:"Standard Error"}]})</code> · <code>controlChart(dt, col, {subgroup, lsl, usl})</code> · <code>pareto(dt, col)</code> · <code>tabulate(dt, {rows, cols, analysis, stats})</code></td></tr>
+      <tr><td><code>jsl("…")</code> · <code>dt.send("Split( … )")</code></td><td>run any JSL command</td></tr>
+      <tr><td><code>print(…)</code> · <code>stats</code> · <code>await sleep(ms)</code></td><td>output, statistics library (stats.mean, stats.tInv, stats.ols …), pause</td></tr>
+      </tbody></table></div>` });
     if (k === 'formula') return UI.alert(`<div class="small">Reference columns with <code>:name</code> or <code>:"name with spaces"</code>. Operators: + - * / ^ == != &lt; &gt; &amp; |</div><pre class="small">If(:age &gt; 14, "Teen", "Child")
 :weight / (:height ^ 2) * 703
 Log(:Spend)

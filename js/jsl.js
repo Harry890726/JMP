@@ -897,17 +897,23 @@ const JSL = (() => {
 
 /* ======================= Script window ======================= */
 const ScriptWin = {
-  open(name = 'Untitled Script', text = '') {
+  open(name = 'Untitled Script', text = '', lang) {
+    lang = lang || (/\.(js|mjs)$/i.test(name) ? 'js' : 'jsl');
     const w = WM.create({ title: name, kind: 'script', w: 820, h: 560, icon: '<svg class="ic" viewBox="0 0 16 16"><rect x="2.5" y="1.5" width="11" height="13" fill="#fff" stroke="#777"/><path d="M5 5h6M5 8h4M5 11h5" stroke="#2f6bc6" stroke-width="1.2"/></svg>' });
     w.body.innerHTML = `<div class="sw">
       <div class="sw-bar"><button class="btn primary sw-run" title="Run script (Ctrl+R or Ctrl+Enter). If text is selected, only the selection runs.">&#9654; Run Script</button>
         <span class="small mut sw-hint">Ctrl+R runs the script, or only the selected text</span><span class="sw-sp"></span>
-        <button class="btn sw-ex">Examples</button><button class="btn sw-save">Save .jsl</button></div>
+        <select class="sw-lang" title="Script language"><option value="jsl">JSL</option><option value="js">JavaScript</option></select>
+        <button class="btn sw-ex">Examples</button><button class="btn sw-help">API</button><button class="btn sw-save">Save</button></div>
       <div class="sw-ed"><pre class="sw-gut">1</pre><textarea class="sw-text" spellcheck="false" wrap="off"></textarea></div>
       <div class="sw-logh"><span>Log</span><button class="btn sm sw-clear">Clear</button></div>
       <div class="sw-log"></div></div>`;
     const ta = $('.sw-text', w.body), gut = $('.sw-gut', w.body), logEl = $('.sw-log', w.body);
     ta.value = text;
+    const langSel = $('.sw-lang', w.body); langSel.value = lang;
+    const setLang = l => { lang = l; langSel.value = l; w.body.querySelector('.sw').dataset.lang = l; ta.placeholder = l === 'js' ? '// JavaScript — e.g.\nconst dt = currentTable();\nprint(dt.col("height").mean());' : '// JSL — e.g.\ndt = Current Data Table();\nDistribution( Y( :height ) );'; };
+    setLang(lang);
+    langSel.addEventListener('change', () => setLang(langSel.value));
     const upd = () => { const n = ta.value.split('\n').length; gut.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n'); gut.scrollTop = ta.scrollTop; };
     ta.addEventListener('input', upd); ta.addEventListener('scroll', () => { gut.scrollTop = ta.scrollTop; }); upd();
     const log = (type, msg) => {
@@ -915,10 +921,20 @@ const ScriptWin = {
       logEl.insertAdjacentHTML('beforeend', `<div class="sw-l ${type}">${esc(msg)}</div>`);
       logEl.scrollTop = logEl.scrollHeight;
     };
-    const runIt = () => {
+    const runIt = async () => {
       const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
       const src = sel.trim() ? sel : ta.value;
-      log('cmd', `/* Running ${sel.trim() ? 'selection' : name} */`);
+      log('cmd', `/* Running ${sel.trim() ? 'selection' : name} (${lang === 'js' ? 'JavaScript' : 'JSL'}) */`);
+      if (lang === 'js') {
+        const btn = $('.sw-run', w.body); btn.disabled = true;
+        try {
+          const r = await JSAPI.run(src, log);
+          if (r.value !== undefined) log('out', JSAPI.fmtVal(r.value));
+          log('ok', `Script finished in ${r.ms.toFixed(0)} ms.`); status('Script finished');
+        } catch (e) { console.error(e); log('err', 'Error: ' + e.message); status('Script error: ' + e.message); }
+        finally { btn.disabled = false; }
+        return;
+      }
       try {
         const r = JSL.run(src, log);
         if (r.value !== undefined) log('out', JSL.repr(r.value));
@@ -932,10 +948,12 @@ const ScriptWin = {
     });
     $('.sw-run', w.body).addEventListener('click', runIt);
     $('.sw-clear', w.body).addEventListener('click', () => { logEl.innerHTML = ''; });
-    $('.sw-save', w.body).addEventListener('click', () => download(name.endsWith('.jsl') ? name : name + '.jsl', ta.value, 'text/plain'));
+    $('.sw-save', w.body).addEventListener('click', () => { const ext = lang === 'js' ? '.js' : '.jsl'; const base = name.replace(/\.(jsl|js|mjs|txt)$/i, ''); download(base + ext, ta.value, 'text/plain'); });
+    $('.sw-help', w.body).addEventListener('click', () => App.help(lang === 'js' ? 'jsapi' : 'jsl'));
     $('.sw-ex', w.body).addEventListener('click', e => {
       const r = e.currentTarget.getBoundingClientRect();
-      UI.menu(Object.keys(JSL_EXAMPLES).map(k => ({ label: k, action: () => { ta.value = JSL_EXAMPLES[k]; upd(); } })), r.left, r.bottom);
+      const ex = lang === 'js' ? JS_EXAMPLES : JSL_EXAMPLES;
+      UI.menu(Object.keys(ex).map(k => ({ label: k, action: () => { ta.value = ex[k]; upd(); } })), r.left, r.bottom);
     });
     w.runScript = runIt; w.textarea = ta;
     setTimeout(() => ta.focus(), 0);
