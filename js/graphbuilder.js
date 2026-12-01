@@ -490,8 +490,9 @@ Platforms.graphbuilder = {
         const color = gColor(pg.g.l, e.type === 'bar' || e.type === 'area' ? '#7ea3d4' : '#2f6bc6');
         const off = E.xCat && e.type === 'bar' && e.style === 'Side by side' ? dodge(gi) : (E.xCat && e.type === 'points' ? dodge(gi) : 0);
         const pts = pg.cells.map(c => [E.PX(c.x, off), c.v, c]);
+        const markStep = Math.max(1, Math.ceil(pts.length / 5000)); const mk = (q, i) => i % markStep === 0 || q[2].rows.some(r => t.rows[r].sel);
         if (e.type === 'bar') {
-          pg.cells.forEach(c => {
+          pg.cells.forEach((c, ci) => { if (markStep > 1 && ci % markStep && !c.rows.some(r => t.rows[r].sel)) return;
             const bw = E.xCat ? (e.style === 'Side by side' ? p.xb * 0.8 / nb : p.xb * 0.8) : Math.max(2, E.bandW * 0.6);
             const cx = E.PX(c.x, off);
             const y0 = (c.base || 0), y1 = (c.base || 0) + c.v;
@@ -509,10 +510,11 @@ Platforms.graphbuilder = {
           if (e.conn === 'Centered Step') { const s = []; seq.forEach((q, i) => { const xl = i ? (seq[i - 1][0] + q[0]) / 2 : q[0], xr = i < seq.length - 1 ? (q[0] + seq[i + 1][0]) / 2 : q[0]; s.push([xl, q[1]], [xr, q[1]]); }); seq = s; }
           if (e.err !== 'None' && e.style === 'Band') { const up = pts.filter(q => q[2].iv); if (up.length) p.add(`<path d="M${up.map(q => q[0] + ',' + E.PY(q[2].iv[1])).join('L')}L${[...up].reverse().map(q => q[0] + ',' + E.PY(q[2].iv[0])).join('L')}Z" fill="${color}" opacity=".18"/>`); }
           p.add(Plot.line(seq, 'fit', `stroke:${color}${LS}`));
-          pts.forEach(q => { p.add(`<circle cx="${q[0]}" cy="${E.PY(q[1])}" r="2.5" fill="${color}" data-rows="${q[2].rows.length < 5000 ? q[2].rows.join(',') : ''}"/>`); if (q[2].iv && e.style !== 'Band') p.add(errBar(q[0] + errOff * 20, q[2].iv[0], q[2].iv[1], color)); });
+          pts.forEach((q, qi) => { if (!mk(q, qi)) return; p.add(`<circle cx="${q[0]}" cy="${E.PY(q[1])}" r="2.5" fill="${color}" data-rows="${q[2].rows.length < 5000 ? q[2].rows.join(',') : ''}"/>`); if (q[2].iv && e.style !== 'Band') p.add(errBar(q[0] + errOff * 20, q[2].iv[0], q[2].iv[1], color)); });
         } else { // points with summary statistic
           if (e.err !== 'None' && e.style === 'Band' && pts.length > 1) { const up = pts.filter(q => q[2].iv); p.add(`<path d="M${up.map(q => q[0] + ',' + E.PY(q[2].iv[1])).join('L')}L${[...up].reverse().map(q => q[0] + ',' + E.PY(q[2].iv[0])).join('L')}Z" fill="${color}" opacity=".18"/>`); }
-          pts.forEach(q => {
+          pts.forEach((q, qi) => {
+            if (!mk(q, qi)) return;
             const sel = q[2].rows.some(r => t.rows[r].sel);
             p.add(`<circle class="pt${sel ? ' sel' : ''}" cx="${q[0]}" cy="${E.PY(q[1])}" r="${sel ? 5 : 4}" fill="${color}" data-rows="${q[2].rows.length < 5000 ? q[2].rows.join(',') : ''}"><title>${esc(pr.stat)} = ${fmt(q[1])} (n=${q[2].rows.length})</title></circle>`);
             if (q[2].iv && e.style !== 'Band') p.add(errBar(q[0] + errOff * 20, q[2].iv[0], q[2].iv[1], color));

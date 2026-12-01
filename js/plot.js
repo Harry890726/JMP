@@ -141,10 +141,13 @@ const Plot = (() => {
           tk.forEach((t, i) => { const x = p.X(t); ax += `<line class="tick" x1="${x}" x2="${x}" y1="${B}" y2="${B + 4}"/>${i % every === 0 ? `<text class="tl" x="${x}" y="${B + 15}" text-anchor="middle">${labs[i]}</text>` : ''}`; });
         }
         else p.xlev.forEach((lv, i) => {
+          // thousands of categories: label (and tick) only every k-th one so the axis stays readable and light
+          const every = Math.max(1, Math.ceil(p.xlev.length / Math.max(1, (R - L) / (rot ? 24 : 40))));
+          if (i % every) return;
           const x = L + p.xb * (i + 0.5);
           const lab = esc(lv.length > 14 ? lv.slice(0, 13) + '…' : lv);
           ax += rot ? `<text class="tl" transform="translate(${x + 3},${B + 10}) rotate(-40)" text-anchor="end">${lab}</text>` : `<text class="tl" x="${x}" y="${B + 15}" text-anchor="middle">${lab}</text>`;
-          if (i) ax += `<line class="tick" x1="${L + p.xb * i}" x2="${L + p.xb * i}" y1="${B}" y2="${B + 4}"/>`;
+          if (i && every === 1) ax += `<line class="tick" x1="${L + p.xb * i}" x2="${L + p.xb * i}" y1="${B}" y2="${B + 4}"/>`;
         });
         if (p.xt && cx.minor && !cx.minorGrid) for (const t of minorOf(p.xt, cx)) { const x = p.X(t); ax += `<line class="tick" x1="${x}" x2="${x}" y1="${B}" y2="${B + 2.5}"/>`; }
         if (o.xLabel) ax += `<text class="axl" x="${(L + R) / 2}" y="${H - 6}" text-anchor="middle">${esc(o.xLabel)}</text>`;
@@ -152,7 +155,7 @@ const Plot = (() => {
       }
       if (!o.noYAxis) {
         if (p.yt) for (const t of p.yt.ticks) { const y = p.Y(t); ax += `<line class="tick" x1="${L - 4}" x2="${L}" y1="${y}" y2="${y}"/><text class="tl" x="${L - 6}" y="${y + 3.5}" text-anchor="end">${yl(t)}</text>`; }
-        else p.ylev.forEach((lv, i) => { const y = B - p.yb * (i + 0.5); ax += `<text class="tl" x="${L - 6}" y="${y + 3.5}" text-anchor="end">${esc(lv.length > 10 ? lv.slice(0, 9) + '…' : lv)}</text>`; });
+        else p.ylev.forEach((lv, i) => { if (i % Math.max(1, Math.ceil(p.ylev.length / Math.max(1, (B - T) / 13)))) return; const y = B - p.yb * (i + 0.5); ax += `<text class="tl" x="${L - 6}" y="${y + 3.5}" text-anchor="end">${esc(lv.length > 10 ? lv.slice(0, 9) + '…' : lv)}</text>`; });
         if (p.yt && cy.minor && !cy.minorGrid) for (const t of minorOf(p.yt, cy)) { const y = p.Y(t); ax += `<line class="tick" x1="${L - 2.5}" x2="${L}" y1="${y}" y2="${y}"/>`; }
         if (o.yLabel) ax += `<text class="axl" transform="translate(13,${(T + B) / 2}) rotate(-90)" text-anchor="middle">${esc(o.yLabel)}</text>`;
         if (p.yt) ax += `<rect class="axhit" data-axis="y" x="0" y="${T}" width="${L}" height="${B - T}"><title>Double-click for Axis Settings</title></rect>`;
@@ -180,7 +183,15 @@ const Plot = (() => {
     if (st.lab) s += `<text class="ptlab" x="${(x + 5).toFixed(1)}" y="${(y - 4).toFixed(1)}">${esc(t.labelValue(r))}</text>`;
     return s;
   }
-  const line = (pts, cls = 'fit', style = '') => pts.length < 2 ? '' : `<polyline class="${cls}" style="${style}" points="${pts.filter(p => isFinite(p[0]) && isFinite(p[1])).map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}"/>`;
+  /** very long lines (e.g. 1M categories): keep first/min/max/last per half-pixel column, which looks identical */
+  function decimate(pts) {
+    if (pts.length < 6000) return pts;
+    const out = []; let col = null, first, lo, hi, last;
+    const flush = () => { if (col === null) return; const seg = [first, lo, hi, last].filter((q, i, a) => a.indexOf(q) === i); seg.sort((a, b) => a[2] - b[2]); for (const q of seg) out.push([q[0], q[1]]); };
+    pts.forEach((p, i) => { const c = Math.round(p[0] * 2); const q = [p[0], p[1], i]; if (c !== col) { flush(); col = c; first = lo = hi = last = q; } else { if (p[1] < lo[1]) lo = q; if (p[1] > hi[1]) hi = q; last = q; } });
+    flush(); return out;
+  }
+  const line = (pts, cls = 'fit', style = '') => { if (pts.length < 2) return ''; pts = decimate(pts.filter(p => isFinite(p[0]) && isFinite(p[1]))); return `<polyline class="${cls}" style="${style}" points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}"/>`; };
   const hline = (p, y, cls = 'ref', style = '') => `<line class="${cls}" style="${style}" x1="${p.L}" x2="${p.R}" y1="${p.Y(y)}" y2="${p.Y(y)}"/>`;
   const vline = (p, x, cls = 'ref', style = '') => `<line class="${cls}" style="${style}" x1="${p.X(x)}" x2="${p.X(x)}" y1="${p.T}" y2="${p.B}"/>`;
 
