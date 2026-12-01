@@ -46,6 +46,7 @@ const App = {
       { label: 'Column Info...', action: () => this.columnInfo(t, ci) },
       { label: 'Formula...', action: () => this.formulaEditor(t, ci) },
       { label: 'Recode...', action: () => this.recode(t, ci) },
+      { label: 'Replace / Fill', submenu: this.fillMenu(t, ci) },
       { label: 'Modeling Type', submenu: this.modelingTypeMenu(t, ci) },
       '-',
       { label: 'Sort Ascending', action: () => this.sortBy(t, ci, 1) }, { label: 'Sort Descending', action: () => this.sortBy(t, ci, -1) },
@@ -53,9 +54,164 @@ const App = {
       { label: 'Color or Mark by Column', action: () => this.colorBy(t, ci) },
       '-',
       { label: 'Distribution', action: () => new Report(t, 'distribution', { y: t.selCols.size ? [...t.selCols] : [ci] }) },
+      { label: 'Copy Columns', key: 'Ctrl+C', action: () => this.copyColumns(t, t.selCols.size ? [...t.selCols].sort((a, b) => a - b) : [ci]) },
+      { label: 'Paste Into Columns', key: 'Ctrl+V', disabled: () => !this.colClip, action: () => this.pasteIntoColumns(t, t.selCols.size ? [...t.selCols].sort((a, b) => a - b) : [ci], '') },
+      { label: 'Paste as New Columns', disabled: () => !this.colClip, action: () => this.pasteAsNewColumns(t, '', (t.selCols.size ? Math.max(...t.selCols) : ci) + 1) },
+      { label: 'Duplicate Columns', action: () => this.duplicateColumns(t, t.selCols.size ? [...t.selCols].sort((a, b) => a - b) : [ci]) },
+      '-',
       { label: 'Insert Columns', action: () => { t.addColumn({ name: 'Column', at: ci }); t.selCols.clear(); t.emit('structure'); } },
       { label: 'Delete Columns', action: () => this.deleteColumns(t, t.selCols.size ? [...t.selCols] : [ci]) },
     ];
+  },
+  // ---------------- undo ----------------
+  undoStack: [],
+  /** Remember the current values of cells (columns cis × rows) before changing them */
+  pushUndo(t, label, cis, rows) {
+    const cols = cis.map(ci => { const c = t.columns[ci]; return { name: c.name, ci, dataType: c.dataType, modelingType: c.modelingType, old: rows ? rows.map(r => c.values[r]) : c.values.slice() }; });
+    this.undoStack.push({ t, label, rows, cols });
+    if (this.undoStack.length > 20) this.undoStack.shift();
+  },
+  undo() {
+    const u = this.undoStack.pop();
+    if (!u) { status('Nothing to undo'); return; }
+    const t = u.t;
+    if (u.addCols) {
+      const idx = u.addCols.map(nm => t.colIndex(nm)).filter(i => i >= 0);
+      const del = new Set(idx), perm = t.columns.map((_, i) => (del.has(i) ? undefined : i - idx.filter(d => d < i).length));
+      t.deleteColumns(idx);
+      for (const r of this.reports) if (r.t === t) r.remapColumns(perm);
+      if (u.trunc !== undefined && t.nrows > u.trunc) t.deleteRows(Array.from({ length: t.nrows - u.trunc }, (_, i) => u.trunc + i));
+      t.emit('structure'); status(`Undid: ${u.label}`); return;
+    }
+    if (u.order) {
+      // undo a row move: put rows back in their previous order
+      t.reorderRows(u.order); t.emit('data'); status(`Undid: ${u.label}`); return;
+    }
+    for (const c of u.cols) {
+      const ci = t.columns[c.ci] && t.columns[c.ci].name === c.name ? c.ci : t.colIndex(c.name);
+      if (ci < 0) continue;
+      const col = t.columns[ci];
+      col.dataType = c.dataType; col.modelingType = c.modelingType;
+      if (u.rows) u.rows.forEach((r, i) => { if (r < t.nrows) col.values[r] = c.old[i]; }); else col.values = c.old;
+    }
+    if (u.trunc !== undefined && t.nrows > u.trunc) t.deleteRows(Array.from({ length: t.nrows - u.trunc }, (_, i) => u.trunc + i));
+    t.emit('data');
+    status(`Undid: ${u.label}`);
+  },
+  // ---------------- replace / fill ----------------
+  fillMenu(t, ci) {
+    return [
+      { label: 'Replace Values...', action: () => this.replaceDialog(t, ci) },
+      { label: 'Fill Selected Cells with Value...', action: () => this.replaceDialog(t, ci, 'set') },
+      { label: 'Fill to End of Table (from last selected row)', action: () => this.fillToEnd(t, ci) },
+      { label: 'Fill Selected Rows with Sequence...', action: () => this.fillSequence(t, ci) },
+    ];
+  },
+  targetRows(t) { return t.selCount ? t.selectedRows() : [...t.rows.keys()]; },
+  replaceDialog(t, ci0, mode = 'set') {
+    const sel = t.selCount;
+    const cols0 = t.selCols.size ? [...t.selCols] : ci0 !== undefined && ci0 !== null ? [ci0] : [];
+    const content = el(`<div class="form">
+      <div class="frow"><span class="flabel">Columns</span>
+        <div class="rp-cols">${t.columns.map((c, i) => `<label class="fchk"><input type="checkbox" value="${i}" ${cols0.includes(i) ? 'checked' : ''} ${c.formula ? 'disabled title="Formula column"' : ''}> ${typeIcon(c.modelingType)} ${esc(c.name)}${c.formula ? ' <span class="mut small">(formula)</span>' : ''}</label>`).join('')}</div></div>
+      <label class="frow"><span class="flabel">Rows</span><select id="rp-rows"><option value="sel" ${sel ? 'selected' : ''} ${sel ? '' : 'disabled'}>Selected rows (${sel.toLocaleString()})</option><option value="all" ${sel ? '' : 'selected'}>All rows (${t.nrows.toLocaleString()})</option><option value="excl">Rows that are not excluded</option></select></label>
+      <label class="frow"><span class="flabel">Action</span><select id="rp-mode">
+        <option value="set" ${mode === 'set' ? 'selected' : ''}>Set every cell to a value</option>
+        <option value="find" ${mode === 'find' ? 'selected' : ''}>Find and replace</option>
+        <option value="calc" ${mode === 'calc' ? 'selected' : ''}>Calculate from current value (x)</option></select></label>
+      <div class="rp-set"><label class="frow"><span class="flabel">New value (leave empty for missing)</span><input id="rp-val"></label></div>
+      <div class="rp-find"><label class="frow"><span class="flabel">Find</span><input id="rp-find"></label><label class="frow"><span class="flabel">Replace with</span><input id="rp-with"></label>
+        <label class="fchk"><input type="checkbox" id="rp-whole"> Match whole cell only</label><label class="fchk"><input type="checkbox" id="rp-case"> Match case</label>
+        <label class="fchk"><input type="checkbox" id="rp-re"> Regular expression</label><div class="small mut rp-count"></div></div>
+      <div class="rp-calc"><label class="frow"><span class="flabel">Expression using x (the current value), e.g. x / 1000, Round(x, 2), If(x &lt; 0, 0, x), x + :Offset</span><input id="rp-expr" value="x"></label></div>
+    </div>`);
+    const show = () => { const m = $('#rp-mode', content).value; $('.rp-set', content).hidden = m !== 'set'; $('.rp-find', content).hidden = m !== 'find'; $('.rp-calc', content).hidden = m !== 'calc'; };
+    $('#rp-mode', content).addEventListener('change', show); show();
+    return UI.dialog({
+      title: 'Replace Values', width: 500, content,
+      buttons: [{ label: 'Select Matching Rows', onClick: b => { const o = this.readReplace(b); if (!o) return false; const rows = this.matchRows(t, o); t.select(rows); $('.rp-count', b).textContent = `${rows.length.toLocaleString()} matching row(s) selected.`; return false; } },
+        { label: 'Replace', primary: true, onClick: b => { const o = this.readReplace(b); if (!o) return false; return this.applyReplace(t, o) ? true : false; } },
+        { label: 'Cancel', value: null }],
+    });
+  },
+  readReplace(b) {
+    const cols = $$('.rp-cols input:checked', b).map(i => +i.value);
+    if (!cols.length) { UI.alert('Tick at least one column.'); return null; }
+    return { cols, rows: $('#rp-rows', b).value, mode: $('#rp-mode', b).value, val: $('#rp-val', b).value, find: $('#rp-find', b).value, rep: $('#rp-with', b).value,
+      whole: $('#rp-whole', b).checked, matchCase: $('#rp-case', b).checked, re: $('#rp-re', b).checked, expr: $('#rp-expr', b).value };
+  },
+  rowSet(t, which) { return which === 'sel' ? t.selectedRows() : which === 'excl' ? t.analysisRows() : [...t.rows.keys()]; },
+  finder(o) {
+    if (o.re) { const rx = new RegExp(o.whole ? `^(?:${o.find})$` : o.find, o.matchCase ? 'g' : 'gi'); return { test: s => { rx.lastIndex = 0; return rx.test(s); }, replace: s => s.replace(rx, o.rep) }; }
+    const f = o.matchCase ? o.find : o.find.toLowerCase();
+    if (o.whole) return { test: s => (o.matchCase ? s : s.toLowerCase()) === f, replace: () => o.rep };
+    const rx = new RegExp(o.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), o.matchCase ? 'g' : 'gi');
+    return { test: s => (o.matchCase ? s : s.toLowerCase()).includes(f), replace: s => s.replace(rx, () => o.rep) };
+  },
+  matchRows(t, o) {
+    const rows = this.rowSet(t, o.rows);
+    if (o.mode !== 'find' || o.find === '') return rows;
+    let F; try { F = this.finder(o); } catch (e) { UI.alert('Invalid regular expression: ' + esc(e.message)); return []; }
+    return rows.filter(r => o.cols.some(ci => { const v = t.columns[ci].values[r]; return !DataTable.isMissing(v) && F.test(String(v)); }));
+  },
+  applyReplace(t, o) {
+    const rows = this.rowSet(t, o.rows);
+    if (!rows.length) { UI.alert('No rows to change.'); return false; }
+    let F, X;
+    try {
+      if (o.mode === 'find') { if (o.find === '') { UI.alert('Enter the text to find.'); return false; } F = this.finder(o); }
+      if (o.mode === 'calc') { X = Formula.compileX(t, o.expr); X(t.columns[o.cols[0]].values[rows[0]], rows[0]); }
+    } catch (e) { UI.alert(`Problem with ${o.mode === 'calc' ? 'the expression' : 'the search text'}: ${esc(e.message)}`); return false; }
+    let n = 0;
+    const plan = [];
+    for (const ci of o.cols) {
+      const col = t.columns[ci];
+      const newVals = new Array(rows.length);
+      let changed = false, needText = false;
+      rows.forEach((r, i) => {
+        const v = col.values[r]; let nv = v;
+        if (o.mode === 'set') nv = o.val;
+        else if (o.mode === 'find') { if (!DataTable.isMissing(v) && F.test(String(v))) nv = F.replace(String(v)); }
+        else { let x = X(v, r); if (typeof x === 'boolean') x = +x; nv = x === undefined || x === null || (typeof x === 'number' && !isFinite(x)) ? '' : x; }
+        if (nv !== v) { changed = true; n++; }
+        if (col.dataType === 'numeric' && typeof nv === 'string' && nv.trim() !== '' && isNaN(Number(nv.replace(/,/g, '')))) needText = true;
+        newVals[i] = nv;
+      });
+      if (changed) plan.push({ ci, newVals, needText });
+    }
+    if (n) this.pushUndo(t, 'Replace values', plan.map(x => x.ci), plan.some(x => x.needText) || rows.length === t.nrows ? null : rows);
+    for (const { ci, newVals, needText } of plan) {
+      const col = t.columns[ci];
+      if (needText) t.setDataType(ci, 'character');
+      rows.forEach((r, i) => { col.values[r] = t.parseValue(col, newVals[i]); });
+    }
+    if (!n) { status('No cells matched; nothing changed.'); UI.alert('No cells matched, so nothing was changed.'); return false; }
+    t.emit('data');
+    status(`Replaced ${n.toLocaleString()} cell(s) in ${o.cols.length} column(s). Edit ▸ Undo (Ctrl+Z) reverts it.`);
+    return true;
+  },
+  fillToEnd(t, ci) {
+    const sel = t.selectedRows(); const col = t.columns[ci];
+    if (col.formula) return UI.alert('This is a formula column.');
+    const from = sel.length ? sel[sel.length - 1] : 0;
+    const v = col.values[from];
+    const rows = []; for (let r = from + 1; r < t.nrows; r++) rows.push(r);
+    if (!rows.length) return;
+    this.pushUndo(t, 'Fill to end', [ci], rows);
+    rows.forEach(r => { col.values[r] = v; });
+    t.emit('data'); status(`Filled ${rows.length.toLocaleString()} cell(s) of ${col.name} with ${fmt(v)}`);
+  },
+  fillSequence(t, ci) {
+    const col = t.columns[ci];
+    if (col.formula) return UI.alert('This is a formula column.');
+    return UI.prompt('Fill with Sequence', [{ key: 'start', label: 'Start', type: 'number', value: 1 }, { key: 'step', label: 'Step', type: 'number', value: 1 }, { key: 'rep', label: 'Repeat each value (times)', type: 'number', value: 1 }]).then(v => {
+      if (!v) return; const rows = this.targetRows(t);
+      this.pushUndo(t, 'Fill sequence', [ci], rows);
+      if (col.dataType !== 'numeric') t.setDataType(ci, 'numeric');
+      const rep = Math.max(1, Math.round(v.rep || 1));
+      rows.forEach((r, i) => { col.values[r] = (v.start || 0) + Math.floor(i / rep) * (v.step || 0); });
+      t.emit('data');
+    });
   },
   sortBy(t, ci, dir) {
     const col = t.columns[ci];
@@ -213,6 +369,11 @@ const App = {
       { label: 'Clear Row States', action: () => { t.rows.forEach(r => Object.assign(r, { sel: false, exc: false, hid: false, lab: false, color: null })); t.emit('rows'); } },
       { label: 'Color or Mark by Column...', action: () => UI.prompt('Color or Mark by Column', [{ key: 'c', label: 'Column', type: 'select', options: t.columns.map((c, i) => [i, c.name]) }]).then(v => v && this.colorBy(t, +v.c)) },
       '-',
+      { label: 'Move Rows', submenu: [
+        { label: 'Move Selected Rows to Top', action: () => { const s = sel(); if (!s.length) return UI.alert('Select rows first.'); this.moveRows(t, s, 0); } },
+        { label: 'Move Selected Rows to Bottom', action: () => { const s = sel(); if (!s.length) return UI.alert('Select rows first.'); this.moveRows(t, s, t.nrows); } },
+        { label: 'Reverse Row Order', action: () => this.applyRowOrder(t, [...t.rows.keys()].reverse(), 'Reverse row order') },
+      ] },
       { label: 'Add Rows...', action: () => UI.prompt('Add Rows', [{ key: 'n', label: 'How many rows to add', type: 'number', value: 10 }, { key: 'where', label: 'Where', type: 'select', options: [['end', 'At end'], ['start', 'At start'], ['after', 'After first selected row']], value: 'end' }]).then(v => { if (!v || !(v.n > 0)) return; const s = sel(); const at = v.where === 'start' ? 0 : v.where === 'after' && s.length ? s[0] + 1 : undefined; t.addRows(Math.round(v.n), at); t.emit('data'); }) },
       { label: 'Delete Rows', action: () => { const s = sel(); if (!s.length) return UI.alert('Select rows to delete.'); UI.confirm(`Delete ${s.length} selected row(s)?`).then(ok => { if (ok) { t.deleteRows(s); t.emit('data'); } }); } },
     ];
@@ -250,11 +411,16 @@ const App = {
   openFiles(files) {
     for (const f of files) {
       const rd = new FileReader();
+      if (/\.(xlsx|xlsm)$/i.test(f.name) && f.size > 8 * 1024 * 1024) { this.openExcelStream(f); continue; }
       if (/\.jmp$/i.test(f.name)) { UI.alert(`<b>${esc(f.name)}</b> is a JMP binary data file, which a web browser cannot read.<br><br>In JMP, open it and choose <b>File ▸ Save As</b> (or <b>File ▸ Export</b>) and save as <b>CSV</b>. Then open the CSV here. Scripts that use <code>Current Data Table()</code> or <code>Data Table("${esc(f.name.replace(/\.jmp$/i, ''))}")</code> will work on it.`, 'Cannot open .jmp file'); continue; }
       rd.onload = () => {
         try {
-          if (/\.jsl$/i.test(f.name)) { ScriptWin.open(f.name, rd.result); return; }
-          if (/\.(xlsx|xlsm|xls|xlsb|ods)$/i.test(f.name)) { this.openExcel(f.name, rd.result); return; }
+          if (/\.(jsl|js|mjs)$/i.test(f.name)) { ScriptWin.open(f.name, rd.result); return; }
+          if (/\.(xlsx|xlsm|xls|xlsb|ods)$/i.test(f.name)) {
+            try { this.openExcel(f.name, rd.result); }
+            catch (e) { if (/\.(xlsx|xlsm)$/i.test(f.name) && typeof fflate !== 'undefined') { console.warn(e); this.openExcelStream(f); } else throw e; }
+            return;
+          }
           const name = f.name.replace(/\.(csv|tsv|txt|json)$/i, '');
           if (/\.json$/i.test(f.name)) {
             const o = JSON.parse(rd.result);
@@ -277,8 +443,43 @@ const App = {
     const notes = tables.map(t => t.notes).filter(Boolean);
     if (notes.length) UI.alert(`Some Excel formulas could not be translated, so those columns contain values only:<br><br><span class="small">${esc(notes.join(' '))}</span>`, 'Excel formulas');
   },
-  saveExcel(t) { Excel.save([t], `${t.name}.xlsx`); },
-  saveCSV(t) { download(`${t.name}.csv`, t.toCSV(), 'text/csv'); },
+  /** Large .xlsx: stream-parse with a progress indicator */
+  async openExcelStream(f) {
+    const prog = el(`<div class="progress"><div class="pg-t">Reading <b>${esc(f.name)}</b> (${(f.size / 1048576).toFixed(0)} MB)…</div><div class="pg-bar"><i></i></div><div class="pg-s small mut">Unzipping and reading cells</div></div>`);
+    document.body.appendChild(prog);
+    const bar = $('.pg-bar i', prog), sub = $('.pg-s', prog);
+    const t0 = performance.now();
+    try {
+      const sheets = await XlsxStream.read(f, x => { bar.style.width = (x * 100).toFixed(1) + '%'; status(`Reading ${f.name}: ${(x * 100).toFixed(0)}%`); });
+      sub.textContent = 'Building data table…'; await new Promise(r => setTimeout(r, 0));
+      const base = f.name.replace(/\.[^.]+$/, '');
+      const nonEmpty = sheets.filter(s => s.store.maxCol >= 0);
+      if (!nonEmpty.length) throw new Error('The workbook has no data.');
+      const tables = nonEmpty.map(s => { const t = XlsxStream.toTable(s, nonEmpty.length === 1 ? base : `${base} - ${s.name}`); t.sourceFile = base; t.sheetName = s.name; return t; });
+      prog.remove();
+      tables.forEach(t => this.openTable(t));
+      status(`Opened ${f.name}: ${tables.map(t => `${t.nrows.toLocaleString()} rows × ${t.columns.length} cols`).join('; ')} in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+      const notes = tables.map(t => t.notes).filter(Boolean);
+      if (notes.length) UI.alert(`Some Excel formulas could not be translated, so those columns contain values only:<br><br><span class="small">${esc(notes.join(' '))}</span>`, 'Excel formulas');
+    } catch (e) {
+      prog.remove(); console.error(e);
+      UI.alert(`Could not open ${esc(f.name)}: ${esc(e.message)}<br><br><span class="small mut">If this keeps happening, save the sheet as CSV in Excel and open the CSV.</span>`);
+    }
+  },
+  saveExcel(t) {
+    const cells = t.nrows * t.columns.length;
+    if (cells > 40e6 || t.nrows > 1048575) {
+      return UI.dialog({ title: 'Large table', content: `<div class="msg">This table has ${t.nrows.toLocaleString()} rows × ${t.columns.length} columns. ${t.nrows > 1048575 ? 'That is more rows than an Excel sheet can hold (1,048,576).' : 'Writing it as .xlsx in the browser may run out of memory.'}<br><br>Save as CSV instead? CSV opens in Excel and JMP and is much faster for large data.</div>`,
+        buttons: [{ label: 'Save as CSV', primary: true, value: 'csv' }, ...(t.nrows <= 1048575 ? [{ label: 'Try .xlsx anyway', value: 'xlsx' }] : []), { label: 'Cancel', value: null }] })
+        .then(v => { if (v === 'csv') this.saveCSV(t); else if (v === 'xlsx') this.trySaveExcel([t], `${t.name}.xlsx`); });
+    }
+    this.trySaveExcel([t], `${t.name}.xlsx`);
+  },
+  trySaveExcel(tables, name) {
+    try { Excel.save(tables, name); }
+    catch (e) { console.error(e); UI.alert(`Could not write ${esc(name)} (${esc(e.message)}). The table is probably too large for an .xlsx written in the browser; use Save As CSV instead.`); }
+  },
+  saveCSV(t) { download(`${t.name}.csv`, t.nrows > 100000 ? t.toCSVBlob() : t.toCSV(), 'text/csv'); },
   saveProject() {
     if (!this.tables.length) return UI.alert('Nothing to save.');
     download('project.statlab.json', JSON.stringify({ app: 'StatLab Explorer', version: 1, tables: this.tables.map(t => t.toJSON()) }), 'application/json');
@@ -315,6 +516,7 @@ const App = {
   // ---------------- menus ----------------
   tableMenu(t) {
     return [
+      { label: 'Row Height...', action: () => UI.prompt('Row Height', [{ key: 'h', label: 'Row height in pixels (16–240; default 22). Taller rows wrap long text.', type: 'number', value: t.rowHeight || 22 }]).then(v => { if (v && v.h > 0) { const w = WM.wins.find(x => x.kind === 'table' && x.table === t); if (w && w.view) w.view.setRowHeight(v.h); } }) },
       { label: 'Rename Table...', action: () => UI.prompt('Rename Table', [{ key: 'n', label: 'Name', type: 'text', value: t.name }]).then(v => { if (v && v.n.trim()) { t.name = v.n.trim(); t.emit('structure'); WM.refreshList(); } }) },
       { label: 'Copy Table', action: () => this.openTable(t.clone(t.name + ' Copy')) },
       { label: 'Save As Excel (.xlsx)', action: () => this.saveExcel(t) },
@@ -329,13 +531,14 @@ const App = {
       { label: 'File', items: [
         { label: 'New Data Table', key: 'Ctrl+N', action: () => this.newTable() },
         { label: 'Open...', key: 'Ctrl+O', action: () => $('#fileinput').click() },
-        { label: 'New Script', key: 'Ctrl+T', action: () => ScriptWin.open() },
+        { label: 'New Script (JSL)', key: 'Ctrl+T', action: () => ScriptWin.open() },
+        { label: 'New JavaScript Script', action: () => ScriptWin.open('Untitled.js', '', 'js') },
         { label: 'Sample Data', submenu: Samples.names.map(n => ({ label: n, action: () => this.openSample(n) })) },
         { label: 'New Table from Clipboard', action: () => this.pasteTable() },
         '-',
         { label: 'Save As Excel (.xlsx)...', key: 'Ctrl+S', action: N(t => this.saveExcel(t)) },
         { label: 'Save As CSV...', action: N(t => this.saveCSV(t)) },
-        { label: 'Save All Tables as Excel Workbook...', action: () => this.tables.length ? Excel.save(this.tables, 'StatLab Tables.xlsx') : UI.alert('No data tables are open.') },
+        { label: 'Save All Tables as Excel Workbook...', action: () => this.tables.length ? this.trySaveExcel(this.tables, 'StatLab Tables.xlsx') : UI.alert('No data tables are open.') },
         { label: 'Save Project (all tables)...', action: () => this.saveProject() },
         { label: 'Export Report as HTML', action: () => this.exportReport() },
         '-',
@@ -343,6 +546,13 @@ const App = {
         { label: 'Close All', action: () => WM.closeAll() },
       ] },
       { label: 'Edit', items: [
+        { label: 'Undo', key: 'Ctrl+Z', disabled: () => !this.undoStack.length, action: () => this.undo() },
+        '-',
+        { label: 'Copy Columns', disabled: () => !this.active || !this.active.selCols.size, action: N(t => this.copyColumns(t)) },
+        { label: 'Paste as New Columns', disabled: () => !this.colClip, action: N(t => this.pasteAsNewColumns(t, '')) },
+        { label: 'Paste Into Selected Columns', disabled: () => !this.colClip || !this.active || !this.active.selCols.size, action: N(t => this.pasteIntoColumns(t, [...t.selCols].sort((a, b) => a - b), '')) },
+        '-',
+        { label: 'Replace Values...', key: 'Ctrl+F', action: N(t => this.replaceDialog(t)) },
         { label: 'Copy Rows (tab-delimited)', key: 'Ctrl+C', action: N(t => this.copyRows(t)) },
         { label: 'Select All Rows', key: 'Ctrl+A', action: N(t => t.select([...t.rows.keys()])) },
         { label: 'Clear Selection', key: 'Esc', action: N(t => { t.selCols.clear(); t.select([], 'replace'); }) },
@@ -367,6 +577,12 @@ const App = {
         { label: 'Recode...', action: N(t => this.recode(t, this.selCol(t))) },
         { label: 'Modeling Type', submenu: () => this.active ? this.modelingTypeMenu(this.active, this.selCol(this.active)) : [] },
         '-', { label: 'Columns Viewer', action: this.launch('colviewer') },
+        { label: 'Reorder Columns', submenu: [
+          { label: 'Move Selected Columns to Start', action: N(t => t.selCols.size ? this.moveColumns(t, [...t.selCols], 0) : UI.alert('Select columns first.')) },
+          { label: 'Move Selected Columns to End', action: N(t => t.selCols.size ? this.moveColumns(t, [...t.selCols], t.columns.length) : UI.alert('Select columns first.')) },
+          { label: 'Reverse Order', action: N(t => this.reorderColumns(t, [...t.columns.keys()].reverse())) },
+          { label: 'Sort by Name', action: N(t => this.reorderColumns(t, [...t.columns.keys()].sort((a, b) => t.columns[a].name.localeCompare(t.columns[b].name, undefined, { numeric: true })))) },
+        ] },
         { label: 'Delete Columns', action: N(t => this.deleteColumns(t, [...t.selCols])) },
       ] },
       { label: 'DOE', items: [
@@ -395,6 +611,17 @@ const App = {
         { label: 'Control Chart', submenu: ['IR', 'XBar & R', 'XBar & S', 'P'].map(c => ({ label: c, action: this.launch('control', c) })) },
       ] },
       { label: 'Window', items: () => [
+        { label: 'Graph Size', submenu: [
+          ...[[1, '100% (original)'], [1.3, '130% (default)'], [1.6, '160%'], [2, '200%']].map(([v, lab]) => ({ label: lab, checked: Math.abs(Plot.scale() - v) < 0.001, action: () => { Prefs.set('plotScale', v); this.layoutChanged(); status(`Graphs now ${Math.round(v * 100)}%`); } })),
+          { label: 'Custom...', action: () => UI.prompt('Graph Size', [{ key: 'v', label: 'Size in percent (60–300)', type: 'number', value: Math.round(Plot.scale() * 100) }]).then(v => { if (v && v.v > 0) { Prefs.set('plotScale', Math.max(0.6, Math.min(3, v.v / 100))); this.layoutChanged(); } }) },
+          '-',
+          { label: 'Open Graph Builder Maximized', checked: Prefs.get('gbMax') !== false, action: () => Prefs.set('gbMax', Prefs.get('gbMax') === false) },
+        ] },
+        { label: 'Full Screen', key: 'Ctrl+Shift+F', checked: !!document.fullscreenElement, action: () => this.toggleFullScreen() },
+        { label: 'Open New Windows Maximized', checked: !!Prefs.get('maxWin'), action: () => Prefs.set('maxWin', !Prefs.get('maxWin')) },
+        { label: 'Maximize All Windows', action: () => WM.wins.forEach(w => { if (w.kind !== 'home') w.el.classList.add('maximized'); }) },
+        { label: 'Reset Panel Widths', action: () => { Object.keys(SPLITS).forEach(k => Prefs.setWidth(k, null)); applyWidths(); this.layoutChanged(); } },
+        '-',
         { label: 'Cascade', action: () => WM.arrange('cascade') }, { label: 'Tile', action: () => WM.arrange('tile') },
         { label: 'Show/Hide Window List', action: () => $('#home').classList.toggle('hidden') },
         { label: 'Close All Reports', action: () => WM.closeAll(w => !!w.report) },
@@ -405,10 +632,134 @@ const App = {
         { label: 'Getting Started', action: () => this.home() },
         { label: 'Formula Functions', action: () => this.help('formula') },
         { label: 'Scripting (JSL) Support', action: () => this.help('jsl') },
+        { label: 'JavaScript API', action: () => this.help('jsapi') },
         { label: 'Keyboard Shortcuts', action: () => this.help('keys') },
         { label: 'About StatLab Explorer', action: () => this.help('about') },
       ] },
     ];
+  },
+  // ---------------- whole-column clipboard ----------------
+  colClip: null,
+  copyColumns(t, cis = [...t.selCols].sort((a, b) => a - b)) {
+    if (!cis.length) return UI.alert('Select one or more columns first (click the column headers).');
+    const cols = cis.map(ci => { const c = t.columns[ci]; return { name: c.name, dataType: c.dataType, modelingType: c.modelingType, formula: c.formula, levelOrder: c.levelOrder, width: c.width, values: c.values.slice() }; });
+    const n = t.nrows;
+    const parts = [cols.map(c => c.name).join('\t') + '\n'];
+    for (let r0 = 0; r0 < n; r0 += 20000) {
+      const lines = [];
+      for (let r = r0; r < Math.min(n, r0 + 20000); r++) lines.push(cols.map(c => { const v = c.values[r]; return DataTable.isMissing(v) ? '' : String(v); }).join('\t'));
+      parts.push(lines.join('\n') + '\n');
+    }
+    const text = parts.join('');
+    this.colClip = { cols, text, from: t };
+    let sys = false;
+    if (text.length < 50e6) try { navigator.clipboard.writeText(text).then(() => {}, () => {}); sys = true; } catch (e) { sys = false; }
+    status(`Copied ${cols.length} column(s) × ${n.toLocaleString()} rows${sys ? '' : ' (inside this page)'} · select columns and Ctrl+V to paste into them, or right-click a header ▸ Paste as New Columns`);
+  },
+  /** Columns from the in-page clipboard, or parsed from clipboard text (first line = header when it is not all numbers) */
+  clipColumns(text) {
+    const c = this.colClip;
+    if (c && (!text || text.replace(/\r/g, '') === c.text || text.replace(/\r/g, '').trimEnd() === c.text.trimEnd())) return c.cols;
+    if (!text) return c ? c.cols : null;
+    const rows = DataTable.parseDelimited(text.includes('\t') ? text.replace(/,/g, '\u0000') : text).map(r => r.map(x => x.replace(/\u0000/g, ',')));
+    if (!rows.length) return null;
+    const head = rows[0], restNumeric = rows.length > 1 && rows.slice(1).every(r => r.every(x => x === '' || !isNaN(Number(x))));
+    const hasHeader = rows.length > 1 && head.some(x => x !== '' && isNaN(Number(x))) && (restNumeric || head.every(x => x !== ''));
+    const t = DataTable.fromRows(hasHeader ? rows : [head.map((_, i) => `Column ${i + 1}`), ...rows], 'clip');
+    return t.columns.map(c2 => ({ name: c2.name, dataType: c2.dataType, modelingType: c2.modelingType, formula: null, values: c2.values }));
+  },
+  pasteIntoColumns(t, targets, text) {
+    const cols = this.clipColumns(text);
+    if (!cols || !cols.length) return UI.alert('Nothing to paste. Copy one or more columns first (select headers, Ctrl+C).');
+    const n = Math.max(...cols.map(c => c.values.length));
+    const tg = targets.length >= cols.length ? targets : [...targets, ...Array.from({ length: cols.length - targets.length }, (_, i) => targets[targets.length - 1] + 1 + i)].filter(ci => ci < t.columns.length);
+    const bad = tg.filter(ci => t.columns[ci].formula);
+    if (bad.length) return UI.alert(`Cannot paste into formula column(s): <b>${bad.map(ci => esc(t.columns[ci].name)).join(', ')}</b>.`);
+    const oldN = t.nrows;
+    this.pushUndo(t, `Paste into ${tg.length} column(s)`, tg, null);
+    const u = this.undoStack[this.undoStack.length - 1];
+    if (n > t.nrows) { t.addRows(n - t.nrows); u.trunc = oldN; }
+    tg.forEach((ci, k) => {
+      const src = cols[k % cols.length], col = t.columns[ci];
+      const needText = col.dataType === 'numeric' && src.dataType !== 'numeric' && src.values.some(v => typeof v === 'string' && v.trim() !== '' && isNaN(Number(v)));
+      if (needText) t.setDataType(ci, 'character');
+      // overwrite only as many rows as were copied; rows below keep their values
+      for (let r = 0; r < Math.min(t.nrows, src.values.length); r++) col.values[r] = t.parseValue(col, src.values[r]);
+    });
+    t.emit('data');
+    status(`Pasted into ${tg.map(ci => t.columns[ci].name).join(', ')}. Ctrl+Z to undo.`);
+  },
+  pasteAsNewColumns(t, text, at) {
+    const cols = this.clipColumns(text);
+    if (!cols || !cols.length) return UI.alert('Nothing to paste. Copy one or more columns first (select headers, Ctrl+C).');
+    const n = Math.max(...cols.map(c => c.values.length));
+    const oldN = t.nrows;
+    if (n > t.nrows) t.addRows(n - t.nrows);
+    const added = [], oldLen = t.columns.length, dropped = [];
+    // a formula that refers to columns this table does not have is pasted as values
+    const formulaOk = f => { if (!f) return false; try { const fn = Formula.compile(t, f); for (let r = 0; r < Math.min(3, t.nrows); r++) fn(r); return true; } catch (e) { return false; } };
+    cols.forEach((c, k) => {
+      if (c.formula && !formulaOk(c.formula)) { dropped.push(c.name); c = { ...c, formula: null }; }
+      const vals = Array.from({ length: t.nrows }, (_, r) => (r < c.values.length ? c.values[r] : DataTable.missing(c.dataType)));
+      const nc = t.addColumn({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, values: vals, formula: c.formula, at: at === undefined ? undefined : at + k });
+      if (c.width) nc.width = c.width; if (c.levelOrder) nc.levelOrder = c.levelOrder;
+      added.push(nc.name);
+    });
+    if (at !== undefined && at < oldLen) { const k = added.length, perm = Array.from({ length: oldLen }, (_, i) => (i < at ? i : i + k)); for (const r of this.reports) if (r.t === t) r.remapColumns(perm); }
+    this.undoStack.push({ t, label: `Paste ${added.length} new column(s)`, addCols: added, trunc: n > oldN ? oldN : undefined, cols: [] });
+    if (this.undoStack.length > 20) this.undoStack.shift();
+    t.selCols = new Set(added.map(nm => t.colIndex(nm)));
+    t.emit('structure');
+    const f = cols.filter(c => c.formula).length - dropped.length;
+    status(`Added ${added.join(', ')}${f ? ` (${f} formula column(s) kept)` : ''}${dropped.length ? `; pasted as values (formula needs columns not in this table): ${dropped.join(', ')}` : ''}. Ctrl+Z to undo.`);
+  },
+  duplicateColumns(t, cis = [...t.selCols].sort((a, b) => a - b)) {
+    if (!cis.length) return UI.alert('Select one or more columns first.');
+    const keep = this.colClip; this.copyColumns(t, cis);
+    this.pasteAsNewColumns(t, '', Math.max(...cis) + 1);
+    this.colClip = keep || this.colClip;
+  },
+  moveRows(t, rows, to) {
+    const order = t.rowOrderFor(rows, to);
+    if (order) this.applyRowOrder(t, order, `Move ${rows.length.toLocaleString()} row(s)`);
+  },
+  applyRowOrder(t, order, label = 'Reorder rows') {
+    const n = order.length;
+    // undo is last-in-first-out, so earlier undo steps stay valid without remapping
+    t.reorderRows(order);
+    const inverse = new Array(n); order.forEach((o, i) => { inverse[o] = i; });
+    this.undoStack.push({ t, label, order: inverse, cols: [] });
+    if (this.undoStack.length > 20) this.undoStack.shift();
+    for (const w of WM.wins) if (w.kind === 'table' && w.table === t && w.view) w.view.anchor = null;
+    t.emit('data');
+    status(`${label}. Edit ▸ Undo (Ctrl+Z) restores the previous order.`);
+  },
+  moveColumns(t, cis, to) {
+    const perm = t.moveColumns(cis, to);
+    if (perm) this.applyColumnOrder(t, perm);
+  },
+  reorderColumns(t, order) { this.applyColumnOrder(t, t.reorder(order)); },
+  applyColumnOrder(t, perm) {
+    for (const r of this.reports) if (r.t === t) r.remapColumns(perm);
+    for (const w of WM.wins) if (w.kind === 'table' && w.table === t && w.view) w.view.colAnchor = undefined;
+    t.emit('structure');
+    status('Columns reordered');
+  },
+  layoutChanged() {
+    for (const r of this.reports) r.render();
+    for (const w of WM.wins) if (w.view) w.view.renderBody(true);
+  },
+  toggleFullScreen() {
+    const d = document;
+    if (d.fullscreenElement || d.webkitFullscreenElement) { (d.exitFullscreen || d.webkitExitFullscreen).call(d); return; }
+    const el2 = d.documentElement, req = el2.requestFullscreen || el2.webkitRequestFullscreen;
+    const fail = () => {
+      // fall back to a "focus mode": hide the window list and maximize windows
+      $('#home').classList.add('hidden'); WM.wins.forEach(w => { if (w.kind !== 'home') w.el.classList.add('maximized'); });
+      UI.alert('This view does not allow full screen, so the window list was hidden and windows were maximized instead.<br><br><span class="small mut">For true full screen, open the page in its own browser tab (or press F11 in your browser).</span>', 'Full Screen');
+    };
+    if (!req) return fail();
+    try { const pr = req.call(el2); if (pr && pr.catch) pr.catch(fail); } catch (e) { fail(); }
   },
   selCol(t) { return t.selCols.size ? [...t.selCols][0] : (t.columns.length ? 0 : -1); },
   buildMenubar() {
@@ -432,7 +783,8 @@ const App = {
       B(TB.dist, 'Distribution', this.launch('distribution')), B(TB.fxy, 'Fit Y by X', this.launch('fitxy')), B(TB.fm, 'Fit Model', this.launch('fitmodel')),
       B(TB.tab, 'Tabulate', this.launch('tabulate')), B(TB.gb, 'Graph Builder', this.launch('graphbuilder')), B(TB.cc, 'Control Chart', this.launch('control', 'IR')), '|',
       B(TB.newcol, 'New Column', this.need(t => this.newColumn(t))), B(TB.sel, 'Select Where', this.need(t => this.selectWhere(t))), '|',
-      B(TB.casc, 'Cascade Windows', () => WM.arrange('cascade')), B(TB.tile, 'Tile Windows', () => WM.arrange('tile')),
+      B(TB.casc, 'Cascade Windows', () => WM.arrange('cascade')), B(TB.tile, 'Tile Windows', () => WM.arrange('tile')), '|',
+      B(TB.side, 'Show/Hide Window List', () => { $('#home').classList.toggle('hidden'); this.layoutChanged(); }), B(TB.full, 'Full Screen (Ctrl+Shift+F)', () => this.toggleFullScreen()),
     ];
     const tb = $('#toolbar');
     items.forEach(it => {
@@ -482,6 +834,26 @@ const App = {
       <b>Platforms</b>: Distribution, Bivariate, Oneway, Contingency, Logistic, Fit Model, Graph Builder, Multivariate, Principal Components, Scatterplot Matrix, K Means Cluster, Hierarchical Cluster, Control Chart, Control Chart Builder, Pareto Plot, Process Capability, Tabulate — with their common options (Fit Line, Means/Anova, Normal Quantile Plot …).<br>
       <b>Language</b>: variables, = += ++, If, For, While, For Each Row, Try, lists { }, matrices [ ], :col, dt:col, :col[i], Column(), Data Table(), Current Data Table(), New Table(), Open() of an already-open table, Print, Show, Write, N Rows, N Items, Sum, Mean, Min, Max, Round, Concat, Substr, Word, Contains, Insert Into …<br><br>
       Not supported: .jmp binary files (export to CSV first), reading files from disk paths, dialogs (New Window, Dialog), databases, custom functions.</div>`, 'Scripting (JSL) Support');
+    if (k === 'jsapi') return UI.dialog({ title: 'JavaScript API', width: 760, buttons: [{ label: 'OK', primary: true }], content: `<div class="msg small jsapi-doc">
+      <p>Choose <b>JavaScript</b> in a script window (File ▸ New JavaScript Script, or open a <code>.js</code> file) and click <b>Run Script</b>. <code>await</code> works at the top level. Undo does not cover script changes, so try scripts on a copy of important data.</p>
+      <table class="rt"><tbody>
+      <tr><td><code>currentTable()</code> · <code>table("name")</code> · <code>tables()</code></td><td>get data tables</td></tr>
+      <tr><td><code>newTable("name", { a: [..], b: [..] })</code> · <code>openSample("Cars")</code></td><td>create / open tables</td></tr>
+      <tr><td><code>dt.name, dt.nrows, dt.ncols, dt.columnNames</code></td><td>table info</td></tr>
+      <tr><td><code>dt.col("x")</code> → <code>.values .mean() .sd() .min() .max() .sum() .median() .quantile(p) .count() .missing() .levels() .counts()</code></td><td>column values and statistics</td></tr>
+      <tr><td><code>col.set(i, v) · col.setValues([..]) · col.rename(n) · col.setModelingType("Nominal") · col.setType("character") · col.setFormula(":a*2")</code></td><td>change a column</td></tr>
+      <tr><td><code>dt.get(i, "x") · dt.set(i, "x", v) · dt.rows(n) · dt.row(i)</code></td><td>cells and rows (row index starts at 0)</td></tr>
+      <tr><td><code>dt.filter(row =&gt; row.x &gt; 5)</code> · <code>dt.map(fn)</code> · <code>dt.forEachRow(fn)</code></td><td>row-by-row work; <code>row.x</code> or <code>row["name with spaces"]</code></td></tr>
+      <tr><td><code>dt.addColumn("new", row =&gt; …)</code> · <code>dt.addColumn("f", { formula: ":a / :b" })</code></td><td>computed or live formula column</td></tr>
+      <tr><td><code>dt.select(rows|fn) · dt.exclude(rows|fn) · dt.hide(rows|fn) · dt.selectedRows() · dt.colorBy("x")</code></td><td>row states</td></tr>
+      <tr><td><code>dt.sort("x", desc) · dt.subset(rows, name) · dt.summary({group, stats, name}) · dt.stack(cols, {label, data})</code></td><td>table operations</td></tr>
+      <tr><td><code>dt.deleteColumns(..) · dt.addRows(n) · dt.deleteRows(rows) · dt.save("out.xlsx") · dt.toCSV()</code></td><td>edit / export</td></tr>
+      <tr><td><code>distribution(dt, cols, {normalQuantile, fitNormal, cdf, testMean})</code></td><td rowspan="3">open analyses (column names as strings)</td></tr>
+      <tr><td><code>fitYbyX(dt, y, x, {fitLine, polynomial, densityEllipse, anova, boxPlots, pairs})</code> · <code>fitModel(dt, y, ["a","b","a*b"])</code> · <code>multivariate(dt, cols)</code></td></tr>
+      <tr><td><code>graphBuilder(dt, {x, y, overlay, color, size, groupX, groupY, wrap, page, elements: ["points", {type:"bar", stat:"Mean", err:"Standard Error"}]})</code> · <code>controlChart(dt, col, {subgroup, lsl, usl})</code> · <code>pareto(dt, col)</code> · <code>tabulate(dt, {rows, cols, analysis, stats})</code></td></tr>
+      <tr><td><code>jsl("…")</code> · <code>dt.send("Split( … )")</code></td><td>run any JSL command</td></tr>
+      <tr><td><code>print(…)</code> · <code>stats</code> · <code>await sleep(ms)</code></td><td>output, statistics library (stats.mean, stats.tInv, stats.ols …), pause</td></tr>
+      </tbody></table></div>` });
     if (k === 'formula') return UI.alert(`<div class="small">Reference columns with <code>:name</code> or <code>:"name with spaces"</code>. Operators: + - * / ^ == != &lt; &gt; &amp; |</div><pre class="small">If(:age &gt; 14, "Teen", "Child")
 :weight / (:height ^ 2) * 703
 Log(:Spend)
@@ -491,7 +863,10 @@ Concat(:sex, "-", Char(:age))
 RandomNormal(0, 1)</pre>`, 'Formula Functions');
   },
   init() {
+    applyWidths();
     this.buildMenubar(); this.buildToolbar();
+    document.addEventListener('fullscreenchange', () => { setTimeout(() => this.layoutChanged(), 150); status(document.fullscreenElement ? 'Full screen — press Esc to exit' : 'Ready'); });
+    document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'F' || e.key === 'f')) { e.preventDefault(); this.toggleFullScreen(); } }, true);
     $('#fileinput').addEventListener('change', e => { this.openFiles([...e.target.files]); e.target.value = ''; });
     const ws = $('#workspace');
     ws.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); ws.classList.add('dropping'); } });
@@ -503,7 +878,7 @@ RandomNormal(0, 1)</pre>`, 'Formula Functions');
       const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
       if (e.key === 'Escape') { UI.closeMenus(0); if (this.active) { this.active.selCols.clear(); this.active.select([], 'replace'); } return; }
       if (!mod) return;
-      const map = { t: () => ScriptWin.open(), n: () => this.newTable(), o: () => $('#fileinput').click(), s: this.need(t => this.saveExcel(t)), a: this.need(t => t.select([...t.rows.keys()])), g: this.launch('graphbuilder'), w: () => WM.active && WM.active.close(),
+      const map = { z: () => this.undo(), f: this.need(t => this.replaceDialog(t)), t: () => ScriptWin.open(), n: () => this.newTable(), o: () => $('#fileinput').click(), s: this.need(t => this.saveExcel(t)), a: this.need(t => t.select([...t.rows.keys()])), g: this.launch('graphbuilder'), w: () => WM.active && WM.active.close(),
         e: this.need(t => { const s = t.selectedRows(); const on = !s.every(r => t.rows[r].exc); s.forEach(r => t.rows[r].exc = on); t.emit('rows'); }),
         h: this.need(t => { const s = t.selectedRows(); const on = !s.every(r => t.rows[r].hid); s.forEach(r => t.rows[r].hid = on); t.emit('rows'); }),
         c: this.need(t => { if (!window.getSelection().toString()) this.copyRows(t); }) };
@@ -530,6 +905,8 @@ const TB = {
   newcol: '<svg viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="14" fill="#fff" stroke="#555"/><rect x="11" y="3" width="6" height="14" fill="#e6f3e7" stroke="#2e9a3a"/><path d="M14 7v6M11 10h6" stroke="#2e9a3a" stroke-width="1.5"/></svg>',
   sel: '<svg viewBox="0 0 20 20"><circle cx="8" cy="8" r="5" fill="none" stroke="#555" stroke-width="1.6"/><path d="M12 12l5 5" stroke="#555" stroke-width="2"/></svg>',
   casc: '<svg viewBox="0 0 20 20"><rect x="2" y="2" width="10" height="8" fill="#fff" stroke="#555"/><rect x="5" y="5" width="10" height="8" fill="#fff" stroke="#555"/><rect x="8" y="8" width="10" height="8" fill="#cfe0f5" stroke="#555"/></svg>',
+  side: '<svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="1" fill="#fff" stroke="#555"/><rect x="2" y="3" width="5" height="14" fill="#cfe0f5" stroke="#555"/></svg>',
+  full: '<svg viewBox="0 0 20 20"><path d="M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5" fill="none" stroke="#333" stroke-width="1.8"/></svg>',
   tile: '<svg viewBox="0 0 20 20"><rect x="2" y="2" width="7" height="7" fill="#fff" stroke="#555"/><rect x="11" y="2" width="7" height="7" fill="#fff" stroke="#555"/><rect x="2" y="11" width="7" height="7" fill="#fff" stroke="#555"/><rect x="11" y="11" width="7" height="7" fill="#cfe0f5" stroke="#555"/></svg>',
 };
 

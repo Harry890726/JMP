@@ -299,7 +299,15 @@ const JSL = (() => {
             if (t.obj.k === 'name') { const key = norm(t.obj.name); const arr = this.vars.get(key); if (!Array.isArray(arr)) throw new Error('Subscript assignment needs a list or column'); const i = this.num(this.ev(t.idx[0])) - 1; arr[i] = combine(arr[i]); return arr[i]; }
             throw new Error('Cannot assign to this subscript');
           }
-          ref = o; r = this.num(this.ev(t.idx[0])) - 1;
+          ref = o;
+          const iv = this.deref(this.ev(t.idx[0]));
+          if (Array.isArray(iv)) {
+            const ci = ref.ci; const rows = iv.flat(2).map(x => this.num(x) - 1).filter(x => x >= 0 && x < ref.dt.nrows);
+            App.pushUndo(ref.dt, `JSL assign ${ref.name}`, [ci], rows);
+            for (const rr of rows) ref.dt.setCell(rr, ci, this.deref(combine(ref.dt.columns[ci].values[rr])));
+            ref.dt._jslDirty = true; return v;
+          }
+          r = this.num(iv) - 1;
         }
         const ci = ref.ci; const val = combine(ref.dt.columns[ci].values[r]);
         ref.dt.setCell(r, ci, this.deref(val));
@@ -335,7 +343,12 @@ const JSL = (() => {
     platform(key, args, dt) {
       dt = dt || this.dt || this.cur();
       const saved = this.dt; this.dt = dt;
-      try { const r = PLATFORMS[key].call(this, dt, args); return r; } finally { this.dt = saved; }
+      try {
+        const r = PLATFORMS[key].call(this, dt, args);
+        const ds = findCalls({ k: 'x', args }, 'dispatch');
+        if (ds.length) for (const rep of [].concat(r).filter(x => x instanceof Report)) { ds.forEach(d => AxisUI.fromDispatch(this, rep, d)); rep.render(); }
+        return r;
+      } finally { this.dt = saved; }
     }
     mkReports(dt, platform, spec, by, opts) {
       const out = [];
@@ -476,7 +489,7 @@ const JSL = (() => {
     substring(args) { return BUILTINS.substr.call(this, args); },
     contains(args) { const h = this.deref(this.ev(args[0])), x = this.deref(this.ev(args[1])); if (Array.isArray(h)) { const i = h.findIndex(v => repr(v) === repr(x)); return i + 1; } const i = this.str(h).indexOf(this.str(x)); return i + 1; },
     word(args) { const k = this.num(this.ev(args[0])); const s = this.str(this.ev(args[1])); const sep = args[2] ? this.str(this.ev(args[2])) : ' '; const w = s.split(new RegExp('[' + sep.replace(/[\]\\^-]/g, '\\$&') + ']+')).filter(Boolean); return w[k > 0 ? k - 1 : w.length + k] ?? ''; },
-    insertinto(args) { if (args[0].k !== 'name') throw new Error('Insert Into needs a list variable'); const key = norm(args[0].name); const arr = this.vars.get(key) || []; const v = this.ev(args[1]); if (Array.isArray(v)) arr.push(...v); else arr.push(v); this.vars.set(key, arr); return arr; },
+    insertinto(args) { if (args[0].k !== 'name') throw new Error('Insert Into needs a list variable'); const key = norm(args[0].name); const arr = this.vars.get(key) || []; const v = this.ev(args[1]); if (Array.isArray(v)) for (const x of v) arr.push(x); else arr.push(v); this.vars.set(key, arr); return arr; },
     randomnormal(args) { const m = args[0] ? this.num(this.ev(args[0])) : 0, s = args[1] ? this.num(this.ev(args[1])) : 1; return m + s * Math.sqrt(-2 * Math.log(Math.random() || 1e-12)) * Math.cos(2 * Math.PI * Math.random()); },
     randomuniform(args) { const a = args[0] ? this.num(this.ev(args[0])) : 0, b = args[1] ? this.num(this.ev(args[1])) : 1; return a + (b - a) * Math.random(); },
     randominteger(args) { const a = this.num(this.ev(args[0])), b = args[1] ? this.num(this.ev(args[1])) : a; return args[1] ? a + Math.floor(Math.random() * (b - a + 1)) : 1 + Math.floor(Math.random() * a); },
@@ -768,16 +781,45 @@ const JSL = (() => {
       const o = { els: [] };
       const vars = this.argOf(args, ['variables']);
       if (vars) for (const v of vars.args) {
-        if (v.k !== 'call') continue; const k = norm(v.name); const z = { x: 'x', y: 'y', overlay: 'ov', color: 'ov', groupx: 'gx', wrap: 'gx', groupy: 'gy', page: 'gy' }[k];
+        if (v.k !== 'call') continue; const k = norm(v.name);
+        const z = { x: 'x', y: 'y', overlay: 'ov', color: 'color', groupx: 'gx', wrap: 'wrap', groupy: 'gy', page: 'page', size: 'size', interval: 'interval', freq: 'freq', frequency: 'freq' }[k];
         if (!z) { this.ignored(v.name); continue; }
         const cn = v.args.filter(a => this.isColNode(a)); if (cn.length) o[z] = this.toCols(dt, cn[0])[0];
       }
-      const elMap = { points: 'points', smoother: 'smoother', lineoffit: 'linefit', line: 'line', bar: 'bar', boxplot: 'box', histogram: 'histogram', heatmap: 'heatmap', area: 'area' };
+      const elMap = { points: 'points', smoother: 'smoother', lineoffit: 'linefit', ellipse: 'ellipse', line: 'line', bar: 'bar', boxplot: 'box', histogram: 'histogram', heatmap: 'heatmap', area: 'area', pie: 'pie', captionbox: 'caption' };
+      const GB = Platforms.graphbuilder;
       const els = this.argOf(args, ['elements']);
-      if (els) for (const e of els.args) { const k = norm(optName(e)); if (elMap[k]) o.els.push(elMap[k]); else if (k) this.ignored(optName(e)); }
+      if (els) for (const e of els.args) {
+        const k = norm(optName(e)); const type = elMap[k];
+        if (!type) { if (k) this.ignored(optName(e)); continue; }
+        const el2 = { type, ...GB.elDefaults(type, o, dt) };
+        const sv = (keys) => { const a = optArgs(e).find(x => x.k === 'call' && keys.includes(norm(x.name))); return a && a.args.length ? this.str(this.ev(a.args[0])) : null; };
+        const stat = sv(['summarystatistic']); if (stat) { const m = GB_STATS.find(s2 => norm(s2) === norm(stat)); if (m) el2.stat = m; }
+        const err = sv(['errorinterval', 'errorbars']); if (err) { const m = GB_ERR.find(s2 => norm(s2) === norm(err)); if (m) el2.err = m; }
+        const deg = sv(['degree']); if (deg) el2.deg = /quad/i.test(deg) ? 'Quadratic' : /cub/i.test(deg) ? 'Cubic' : 'Linear';
+        const ct = sv(['customintervaltype']); if (ct) { const m = GB_CUSTOM.find(x => norm(x).replace('×', 'x') === norm(ct).replace('×', 'x')) || GB_CUSTOM.find(x => norm(x).startsWith(norm(ct).slice(0, 8))); if (m) el2.ctype = m; }
+        const nv = (keys) => { const a = optArgs(e).find(x => x.k === 'call' && keys.includes(norm(x.name))); return a ? a.args.map(z => this.num(this.ev(z))) : null; };
+        const mk = nv(['multiplier']); if (mk) el2.k = mk[0];
+        const lv = nv(['confidencelevel']); if (lv) el2.level = lv[0];
+        const pc = nv(['percentiles']); if (pc) { el2.plo = pc[0]; el2.phi = pc[1]; }
+        const tw = sv(['two-waytype', 'twowaytype']); if (tw) { const m = GB_TWOWAY.find(x => norm(x) === norm(tw)); if (m) el2.twtype = m; }
+        const bs = sv(['barstyle']); if (bs) el2.style = /stack/i.test(bs) ? 'Stacked' : /overlaid/i.test(bs) ? 'Overlaid' : 'Side by side';
+        o.els.push(el2);
+      }
       if (this.argOf(args, ['showcontrolpanel']) && !this.onArg(args, ['showcontrolpanel'])) o.done = true;
+      const ftw = this.argOf(args, ['fittowindow']);
+      if (ftw) { const v = ftw.args.length ? (optName(ftw.args[0]) || this.str(this.ev(ftw.args[0]))) : 'On'; o.fit = ['Auto', 'On', 'Off', 'Maintain Aspect Ratio'].find(x => norm(x) === norm(v)) || 'On'; }
+      const sz = this.argOf(args, ['size']);
+      if (sz && sz.args.length >= 2) { o.w = this.num(this.ev(sz.args[0])); o.h = this.num(this.ev(sz.args[1])); if (!ftw) o.fit = 'Off'; }
+      const lpa = this.strArg(args, ['linkpageaxes'], null); if (lpa) o.linkPage = ['X and Y', 'X Only', 'Y Only', 'None'].find(x => norm(x) === norm(lpa)) || 'X and Y';
       if (o.x === undefined && o.y === undefined) throw new Error('Graph Builder: specify Variables( X( ... ), Y( ... ) )');
       const r = new Report(dt, 'graphbuilder', {}, o); this.reports.push(r);
+      const ldf = this.argOf(args, ['localdatafilter']);
+      if (ldf) {
+        r.ldf = { conds: [] };
+        for (const af of findCalls(ldf, 'addfilter')) for (const cc of findCalls(af, 'columns')) for (const ci of cc.args.flatMap(a => this.toCols(dt, a))) r.ldf.conds.push(LDF.newCond(dt, ci, dt.analysisRows()));
+        r.render();
+      }
       return r;
     },
     multivariate(dt, args) {
@@ -860,17 +902,23 @@ const JSL = (() => {
 
 /* ======================= Script window ======================= */
 const ScriptWin = {
-  open(name = 'Untitled Script', text = '') {
+  open(name = 'Untitled Script', text = '', lang) {
+    lang = lang || (/\.(js|mjs)$/i.test(name) ? 'js' : 'jsl');
     const w = WM.create({ title: name, kind: 'script', w: 820, h: 560, icon: '<svg class="ic" viewBox="0 0 16 16"><rect x="2.5" y="1.5" width="11" height="13" fill="#fff" stroke="#777"/><path d="M5 5h6M5 8h4M5 11h5" stroke="#2f6bc6" stroke-width="1.2"/></svg>' });
     w.body.innerHTML = `<div class="sw">
       <div class="sw-bar"><button class="btn primary sw-run" title="Run script (Ctrl+R or Ctrl+Enter). If text is selected, only the selection runs.">&#9654; Run Script</button>
         <span class="small mut sw-hint">Ctrl+R runs the script, or only the selected text</span><span class="sw-sp"></span>
-        <button class="btn sw-ex">Examples</button><button class="btn sw-save">Save .jsl</button></div>
+        <select class="sw-lang" title="Script language"><option value="jsl">JSL</option><option value="js">JavaScript</option></select>
+        <button class="btn sw-ex">Examples</button><button class="btn sw-help">API</button><button class="btn sw-save">Save</button></div>
       <div class="sw-ed"><pre class="sw-gut">1</pre><textarea class="sw-text" spellcheck="false" wrap="off"></textarea></div>
       <div class="sw-logh"><span>Log</span><button class="btn sm sw-clear">Clear</button></div>
       <div class="sw-log"></div></div>`;
     const ta = $('.sw-text', w.body), gut = $('.sw-gut', w.body), logEl = $('.sw-log', w.body);
     ta.value = text;
+    const langSel = $('.sw-lang', w.body); langSel.value = lang;
+    const setLang = l => { lang = l; langSel.value = l; w.body.querySelector('.sw').dataset.lang = l; ta.placeholder = l === 'js' ? '// JavaScript — e.g.\nconst dt = currentTable();\nprint(dt.col("height").mean());' : '// JSL — e.g.\ndt = Current Data Table();\nDistribution( Y( :height ) );'; };
+    setLang(lang);
+    langSel.addEventListener('change', () => setLang(langSel.value));
     const upd = () => { const n = ta.value.split('\n').length; gut.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n'); gut.scrollTop = ta.scrollTop; };
     ta.addEventListener('input', upd); ta.addEventListener('scroll', () => { gut.scrollTop = ta.scrollTop; }); upd();
     const log = (type, msg) => {
@@ -878,10 +926,20 @@ const ScriptWin = {
       logEl.insertAdjacentHTML('beforeend', `<div class="sw-l ${type}">${esc(msg)}</div>`);
       logEl.scrollTop = logEl.scrollHeight;
     };
-    const runIt = () => {
+    const runIt = async () => {
       const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
       const src = sel.trim() ? sel : ta.value;
-      log('cmd', `/* Running ${sel.trim() ? 'selection' : name} */`);
+      log('cmd', `/* Running ${sel.trim() ? 'selection' : name} (${lang === 'js' ? 'JavaScript' : 'JSL'}) */`);
+      if (lang === 'js') {
+        const btn = $('.sw-run', w.body); btn.disabled = true;
+        try {
+          const r = await JSAPI.run(src, log);
+          if (r.value !== undefined) log('out', JSAPI.fmtVal(r.value));
+          log('ok', `Script finished in ${r.ms.toFixed(0)} ms.`); status('Script finished');
+        } catch (e) { console.error(e); log('err', 'Error: ' + e.message); status('Script error: ' + e.message); }
+        finally { btn.disabled = false; }
+        return;
+      }
       try {
         const r = JSL.run(src, log);
         if (r.value !== undefined) log('out', JSL.repr(r.value));
@@ -895,10 +953,12 @@ const ScriptWin = {
     });
     $('.sw-run', w.body).addEventListener('click', runIt);
     $('.sw-clear', w.body).addEventListener('click', () => { logEl.innerHTML = ''; });
-    $('.sw-save', w.body).addEventListener('click', () => download(name.endsWith('.jsl') ? name : name + '.jsl', ta.value, 'text/plain'));
+    $('.sw-save', w.body).addEventListener('click', () => { const ext = lang === 'js' ? '.js' : '.jsl'; const base = name.replace(/\.(jsl|js|mjs|txt)$/i, ''); download(base + ext, ta.value, 'text/plain'); });
+    $('.sw-help', w.body).addEventListener('click', () => App.help(lang === 'js' ? 'jsapi' : 'jsl'));
     $('.sw-ex', w.body).addEventListener('click', e => {
       const r = e.currentTarget.getBoundingClientRect();
-      UI.menu(Object.keys(JSL_EXAMPLES).map(k => ({ label: k, action: () => { ta.value = JSL_EXAMPLES[k]; upd(); } })), r.left, r.bottom);
+      const ex = lang === 'js' ? JS_EXAMPLES : JSL_EXAMPLES;
+      UI.menu(Object.keys(ex).map(k => ({ label: k, action: () => { ta.value = ex[k]; upd(); } })), r.left, r.bottom);
     });
     w.runScript = runIt; w.textarea = ta;
     setTimeout(() => ta.focus(), 0);

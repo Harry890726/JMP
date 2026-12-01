@@ -15,7 +15,7 @@ const Formula = (() => {
       Power: Math.pow, Sin: Math.sin, Cos: Math.cos, Tan: Math.tan, Modulo: (a, b) => a % b,
       Row: () => ctx.r + 1, NRow: () => t.nrows, Pi: () => Math.PI,
       Mean: (...a) => S.mean(a.filter(isNum)), Sum: (...a) => S.sum(a.filter(isNum)),
-      Min: (...a) => Math.min(...a.filter(isNum)), Max: (...a) => Math.max(...a.filter(isNum)),
+      Min: (...a) => S.min(a.filter(isNum)), Max: (...a) => S.max(a.filter(isNum)),
       IsMissing: v => v === '' || v === null || v === undefined || (typeof v === 'number' && isNaN(v)),
       RandomNormal: (m = 0, s = 1) => m + s * Math.sqrt(-2 * Math.log(Math.random() || 1e-12)) * Math.cos(2 * Math.PI * Math.random()),
       RandomUniform: (a = 0, b = 1) => a + (b - a) * Math.random(),
@@ -44,20 +44,27 @@ const Formula = (() => {
     js = js.replace(/(?<![=!<>])=(?!=)/g, '==');
     return js;
   }
-  function compile(t, text) {
-    const js = translate(text);
+  /** Build a fast evaluator: helpers become local constants (no `with`), column lookups are cached */
+  function build(t, js, useX) {
     const ctx = { r: 0 };
     const H = helpers(t, ctx);
+    const names = Object.keys(H).filter(k => /^[A-Za-z_$][\w$]*$/.test(k));
     // eslint-disable-next-line no-new-func
-    const fn = new Function('__c', '__H', `with(__H){ return (${js}); }`);
+    const outer = new Function('__c', '__H', `"use strict"; const {${names.join(',')}} = __H; return (__x) => (${js});`);
+    const cache = new Map();
     const getter = name => {
-      const ci = t.colIndex(name); if (ci < 0) throw new Error('Unknown column: ' + name);
-      const v = t.columns[ci].values[ctx.r];
-      return v === '' ? (t.columns[ci].dataType === 'numeric' ? NaN : '') : v;
+      let col = cache.get(name);
+      if (col === undefined) { const ci = t.colIndex(name); if (ci < 0) throw new Error('Unknown column: ' + name); col = t.columns[ci]; cache.set(name, col); }
+      const v = col.values[ctx.r];
+      return v === '' ? (col.dataType === 'numeric' ? NaN : '') : v;
     };
-    return r => { ctx.r = r; return fn(getter, H); };
+    const inner = outer(getter, H);
+    return useX ? (x, r) => { ctx.r = r; return inner(x); } : r => { ctx.r = r; return inner(); };
   }
-  return { compile, translate };
+  function compile(t, text) { return build(t, translate(text), false); }
+  /** compile an expression of the current cell value `x` (columns may also be referenced) */
+  function compileX(t, text) { return build(t, translate(text.replace(/(^|[^\w:."])x(?![\w"])/g, '$1__x')), true); }
+  return { compile, translate, compileX };
 })();
 
 class DataTable {
@@ -115,8 +122,8 @@ class DataTable {
   addRows(n, at) {
     if (at === undefined || at >= this.nrows) { this.addRowsRaw(n); }
     else {
-      this.rows.splice(at, 0, ...Array.from({ length: n }, DataTable.newRow));
-      for (const c of this.columns) c.values.splice(at, 0, ...Array.from({ length: n }, () => DataTable.missing(c.dataType)));
+      this.rows = [...this.rows.slice(0, at), ...Array.from({ length: n }, DataTable.newRow), ...this.rows.slice(at)];
+      for (const c of this.columns) c.values = [...c.values.slice(0, at), ...Array.from({ length: n }, () => DataTable.missing(c.dataType)), ...c.values.slice(at)];
     }
   }
   deleteRows(idx) {
@@ -124,6 +131,42 @@ class DataTable {
     const keep = [...this.rows.keys()].filter(i => !del.has(i));
     this.rows = keep.map(i => this.rows[i]);
     for (const c of this.columns) c.values = keep.map(i => c.values[i]);
+  }
+  /** Move columns cis so they start at position `to` (an index in the current order). Returns perm[old] = new. */
+  /** New row order (array of old indices) for moving `rows` so they start before position `to`. null if unchanged. */
+  rowOrderFor(rows, to) {
+    const n = this.nrows, mv = new Uint8Array(n);
+    let k = 0; for (const r of rows) if (r >= 0 && r < n && !mv[r]) { mv[r] = 1; k++; }
+    if (!k) return null;
+    const order = new Array(n); let p = 0;
+    for (let i = 0; i < Math.min(to, n); i++) if (!mv[i]) order[p++] = i;
+    for (let i = 0; i < n; i++) if (mv[i]) order[p++] = i;
+    for (let i = Math.min(to, n); i < n; i++) if (!mv[i]) order[p++] = i;
+    for (let i = 0; i < n; i++) if (order[i] !== i) return order;
+    return null;
+  }
+  /** Apply a row order (array of old indices); row states move with their rows */
+  reorderRows(order) {
+    this.rows = order.map(i => this.rows[i]);
+    for (const c of this.columns) { const v = c.values; c.values = order.map(i => v[i]); }
+  }
+  moveColumns(cis, to) {
+    const n = this.columns.length;
+    const moving = [...new Set(cis)].filter(i => i >= 0 && i < n).sort((a, b) => a - b);
+    if (!moving.length) return null;
+    const rest = [...Array(n).keys()].filter(i => !moving.includes(i));
+    const before = Array.from({ length: Math.max(0, Math.min(n, to)) }, (_, i) => i).filter(i => !moving.includes(i)).length;
+    const order = [...rest.slice(0, before), ...moving, ...rest.slice(before)];
+    if (order.every((o, i) => o === i)) return null;
+    return this.reorder(order);
+  }
+  /** Apply a full new order (array of old indices). Returns perm[old] = new. */
+  reorder(order) {
+    const perm = new Array(order.length); order.forEach((o, i) => { perm[o] = i; });
+    this.columns = order.map(i => this.columns[i]);
+    this.selCols = new Set([...this.selCols].map(i => perm[i]));
+    if (this.labelCol !== null && this.labelCol !== undefined) this.labelCol = perm[this.labelCol];
+    return perm;
   }
   deleteColumns(idx) {
     const del = new Set(idx);
@@ -209,9 +252,10 @@ class DataTable {
     const cols = colIdx || [...this.columns.keys()];
     for (const ci of cols) {
       const c = this.columns[ci];
-      t.columns.push({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, values: rows.map(r => c.values[r]), formula: null, levelOrder: c.levelOrder });
+      t.columns.push({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, values: rows.map(r => c.values[r]), formula: null, levelOrder: c.levelOrder, width: c.width });
     }
     t.rows = rows.map(r => ({ ...this.rows[r], sel: false }));
+    t.rowHeight = this.rowHeight;
     return t;
   }
 
@@ -224,13 +268,25 @@ class DataTable {
     for (let r = 0; r < this.nrows; r++) lines.push(this.columns.map(c => q(c.values[r])).join(sep));
     return lines.join('\n');
   }
+  /** CSV as a Blob built in chunks (no single giant string) */
+  toCSVBlob(sep = ',') {
+    const q = v => { const s = DataTable.isMissing(v) ? '' : String(v); return /[",\n\t;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const parts = [this.columns.map(c => q(c.name)).join(sep) + '\n'];
+    for (let r0 = 0; r0 < this.nrows; r0 += 20000) {
+      const lines = [];
+      for (let r = r0; r < Math.min(this.nrows, r0 + 20000); r++) lines.push(this.columns.map(c => q(c.values[r])).join(sep));
+      parts.push(lines.join('\n') + '\n');
+    }
+    return new Blob(parts, { type: 'text/csv' });
+  }
   toJSON() {
-    return { name: this.name, columns: this.columns.map(c => ({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, formula: c.formula, levelOrder: c.levelOrder, values: c.values.map(v => typeof v === 'number' && isNaN(v) ? null : v) })), rows: this.rows };
+    return { name: this.name, columns: this.columns.map(c => ({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, formula: c.formula, levelOrder: c.levelOrder, width: c.width, values: c.values.map(v => typeof v === 'number' && isNaN(v) ? null : v) })), rows: this.rows, rowHeight: this.rowHeight };
   }
   static fromJSON(o) {
     const t = new DataTable(o.name);
     for (const c of o.columns) t.columns.push({ ...c, values: c.values.map(v => v === null && c.dataType === 'numeric' ? NaN : v) });
     t.rows = o.rows ? o.rows.map(r => ({ ...DataTable.newRow(), ...r })) : (t.columns[0]?.values || []).map(DataTable.newRow);
+    if (o.rowHeight) t.rowHeight = o.rowHeight;
     t.recalc();
     return t;
   }
@@ -272,7 +328,7 @@ class DataTable {
       return v;
     };
     const header = rows[0].map(cell), body = rows.slice(1).map(r => r.map(cell));
-    const ncol = Math.max(...rows.map(r => r.length));
+    let ncol = 0; for (const r of rows) if (r.length > ncol) ncol = r.length;
     const isMiss = v => v === '' || v === '.' || v === 'NA' || (typeof v === 'number' && isNaN(v));
     const asNum = v => typeof v === 'number' ? v : Number(String(v).trim().replace(/,/g, ''));
     for (let c = 0; c < ncol; c++) {

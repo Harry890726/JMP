@@ -9,7 +9,13 @@ const S = (() => {
     const m = mean(a); let s = 0; for (const v of a) s += (v - m) ** 2; return s / (n - 1);
   }
   const sd = a => Math.sqrt(variance(a));
-  const sorted = a => [...a].sort((x, y) => x - y);
+  /** ascending numeric sort; typed-array sort is several times faster than a comparator sort */
+  const sorted = a => {
+    const n = a.length; let num = true;
+    for (let i = 0; i < n; i++) if (typeof a[i] !== 'number' || a[i] !== a[i]) { num = false; break; }
+    if (!num || n < 64) return [...a].sort((x, y) => x - y);
+    const f = Float64Array.from(a).sort(); const out = new Array(n); for (let i = 0; i < n; i++) out[i] = f[i]; return out;
+  };
   const min = a => { let m = Infinity; for (const v of a) if (v < m) m = v; return m; };
   const max = a => { let m = -Infinity; for (const v of a) if (v > m) m = v; return m; };
 
@@ -387,18 +393,31 @@ const S = (() => {
 
   /** Local linear regression smoother (tricube kernel) evaluated on a grid */
   function loess(xs, ys, span = 0.6, grid = 60) {
-    const n = xs.length; if (n < 4) return [];
-    const lo = min(xs), hi = max(xs); const q = Math.max(3, Math.ceil(span * n));
+    // it only draws a curve: beyond 50k points an even stride sample gives the same line
+    if (xs.length > 50000) { const k = xs.length / 50000, sx = [], sy = []; for (let i = 0; i < 50000; i++) { const j = Math.floor(i * k); sx.push(xs[j]); sy.push(ys[j]); } xs = sx; ys = sy; }
+    // drop missing pairs; 2-3 points still give a (straight / gently bent) line like JMP
+    if (xs.some((x, i) => !Number.isFinite(x) || !Number.isFinite(ys[i]))) { const fx = [], fy = []; xs.forEach((x, i) => { if (Number.isFinite(x) && Number.isFinite(ys[i])) { fx.push(x); fy.push(ys[i]); } }); xs = fx; ys = fy; }
+    const n = xs.length; if (n < 2) return [];
+    // sort once by x; the q nearest neighbours of any x0 then form a contiguous window
+    const ord = new Uint32Array(n); for (let i = 0; i < n; i++) ord[i] = i;
+    const kx = Float64Array.from(xs); ord.sort((i, j) => kx[i] - kx[j]);
+    const X = new Float64Array(n), Y = new Float64Array(n);
+    for (let i = 0; i < n; i++) { X[i] = kx[ord[i]]; Y[i] = ys[ord[i]]; }
+    const lo = X[0], hi = X[n - 1]; const q = Math.min(n, Math.max(3, Math.ceil(span * n)));
+    if (hi === lo) return [];
     const out = [];
+    let L = 0;
     for (let g = 0; g < grid; g++) {
       const x0 = lo + (hi - lo) * g / (grid - 1);
-      const dists = xs.map(x => Math.abs(x - x0));
-      const h = sorted(dists)[q - 1] * 1.0001 || 1e-9;
+      // slide the window [L, L+q) so that it holds the q points closest to x0
+      while (L + q < n && x0 - X[L] > X[L + q] - x0) L++;
+      // when the window is every point (small groups), widen it so no point gets ~zero weight
+      const h = (q === n && n < 10 ? Math.max(Math.max(x0 - X[L], X[L + q - 1] - x0), (hi - lo) * 0.75) * 1.5 : Math.max(x0 - X[L], X[L + q - 1] - x0) * 1.0001) || 1e-9;
       let sw = 0, swx = 0, swy = 0, swxx = 0, swxy = 0;
-      for (let i = 0; i < n; i++) {
-        const u = dists[i] / h; if (u >= 1) continue;
-        const w = (1 - u ** 3) ** 3;
-        sw += w; swx += w * xs[i]; swy += w * ys[i]; swxx += w * xs[i] ** 2; swxy += w * xs[i] * ys[i];
+      for (let i = L; i < L + q; i++) {
+        const u = Math.abs(X[i] - x0) / h; if (u >= 1) continue;
+        const w = (1 - u * u * u) ** 3, xi = X[i], yi = Y[i];
+        sw += w; swx += w * xi; swy += w * yi; swxx += w * xi * xi; swxy += w * xi * yi;
       }
       const den = sw * swxx - swx * swx;
       const y0 = Math.abs(den) < 1e-12 ? swy / sw : ((swy * swxx - swx * swxy) + x0 * (sw * swxy - swx * swy)) / den;

@@ -1,6 +1,7 @@
 'use strict';
 /* SVG plotting primitives: scales, axes, frames, markers. */
 
+const POINT_LIMIT = 40000;
 const Plot = (() => {
   function niceNum(x, round) {
     if (!(x > 0)) return 1;
@@ -21,49 +22,149 @@ const Plot = (() => {
   const tickLabel = v => { const s = fmt(v, 6); return s.length > 9 ? Number(v).toPrecision(3) : s; };
 
   let clipN = 0;
+  /** axis settings for the report being rendered (keyed by axis title / column name) */
+  const axisCfg = key => { const r = Plot.cur; return (r && r.axes && key !== undefined && r.axes[key]) || {}; };
+  const hasCfg = c => isNum(c.min) || isNum(c.max) || c.inc > 0 || c.log;
+  /** ticks honouring axis settings: min/max, increment, log scale */
+  function cfgTicks(lo, hi, n, pad, c) {
+    if (isNum(c.min)) lo = c.min; if (isNum(c.max)) hi = c.max;
+    const fixed = isNum(c.min) || isNum(c.max);
+    if (c.log) {
+      if (!(lo > 0)) lo = hi > 0 ? hi / 1000 : 1; if (!(hi > lo)) hi = lo * 10;
+      const a = Math.floor(Math.log10(lo)), b = Math.ceil(Math.log10(hi));
+      const L0 = isNum(c.min) && c.min > 0 ? c.min : 10 ** a, H0 = isNum(c.max) && c.max > lo ? c.max : 10 ** b;
+      const t = []; const dec = b - a;
+      for (let e = a; e <= b; e++) for (const m of dec <= 2 ? [1, 2, 5] : [1]) { const v = +(m * 10 ** e).toPrecision(12); if (v >= L0 * (1 - 1e-9) && v <= H0 * (1 + 1e-9)) t.push(v); }
+      return { lo: L0, hi: H0, ticks: t, log: true, step: 0 };
+    }
+    if (c.inc > 0) {
+      const inc = c.inc;
+      if (!fixed && pad) { const p = (hi - lo) * 0.02; lo -= p; hi += p; }
+      const a = isNum(c.min) ? c.min : Math.floor(lo / inc) * inc, b = isNum(c.max) ? c.max : Math.ceil(hi / inc) * inc;
+      const t = []; const first = Math.ceil(a / inc - 1e-9) * inc;
+      for (let v = first, k = 0; v <= b + inc * 1e-9 && k < 400; v += inc, k++) t.push(+v.toPrecision(12));
+      return { lo: a, hi: b, step: inc, ticks: t };
+    }
+    const tk = ticks(lo, hi, n, pad && !fixed);
+    if (!fixed) return tk;
+    const L0 = isNum(c.min) ? c.min : tk.lo, H0 = isNum(c.max) ? c.max : tk.hi;
+    return { lo: L0, hi: H0, step: tk.step, ticks: tk.ticks.filter(v => v >= L0 - 1e-12 && v <= H0 + 1e-12) };
+  }
+  const labelWith = c => (c && isNum(c.dec) && c.dec >= 0 ? v => Number(v).toFixed(Math.min(10, c.dec)) : tickLabel);
+  const DASH = { solid: '', dashed: '6 4', dotted: '2 3', 'dash-dot': '6 3 2 3' };
+
   /**
    * Create a plot frame.
-   * o.x / o.y: {min,max} for continuous or {levels:[...]} for categorical; optional ticks
+   * o.x / o.y: {min,max} for continuous or {levels:[...]} for categorical; optional ticks.
+   * o.xKey / o.yKey name the axes for Axis Settings (default: the axis titles).
    */
   function frame(o) {
-    const W = o.w ?? 400, H = o.h ?? 280;
+    const sc = o.noScale ? 1 : Plot.scale();
+    const W = Math.round((o.w ?? 400) * sc), H = Math.round((o.h ?? 280) * sc);
     const xcat = !!o.x.levels, ycat = !!o.y.levels;
     const rot = xcat && o.x.levels.length > 6;
+    const xk = o.xKey ?? o.xLabel ?? '', yk = o.yKey ?? o.yLabel ?? '';
+    const cx = axisCfg(xk), cy = axisCfg(yk);
+    const scopes = (o.scopes || []).filter(Boolean);
+    const scopedRefs = key => scopes.flatMap(s => ((Plot.cur && Plot.cur.axes && Plot.cur.axes[`${key}@${s}`]) || {}).refs || []);
     const ml = o.ml ?? (o.noYAxis ? 10 : 58), mr = o.mr ?? 14, mt = o.mt ?? 10, mb = o.mb ?? (o.noXAxis ? 8 : rot ? 64 : 42);
     const L = ml, R = W - mr, T = mt, B = H - mb;
-    const p = { W, H, L, R, T, B, parts: [], under: [], over: [], o };
-    if (xcat) { p.xlev = o.x.levels.map(String); p.xb = (R - L) / Math.max(1, p.xlev.length); p.X = v => L + p.xb * (p.xlev.indexOf(String(v)) + 0.5); }
-    else { const tk = o.x.ticks || ticks(o.x.min, o.x.max, o.x.n || Math.max(3, Math.round((R - L) / 70)), o.x.pad !== false); p.xt = tk; p.X = v => L + (v - tk.lo) / (tk.hi - tk.lo) * (R - L); p.Xinv = px => tk.lo + (px - L) / (R - L) * (tk.hi - tk.lo); }
-    if (ycat) { p.ylev = o.y.levels.map(String); p.yb = (B - T) / Math.max(1, p.ylev.length); p.Y = v => B - p.yb * (p.ylev.indexOf(String(v)) + 0.5); }
-    else { const tk = o.y.ticks || ticks(o.y.min, o.y.max, o.y.n || Math.max(3, Math.round((B - T) / 45)), o.y.pad !== false); p.yt = tk; p.Y = v => B - (v - tk.lo) / (tk.hi - tk.lo) * (B - T); p.Yinv = py => tk.lo + (B - py) / (B - T) * (tk.hi - tk.lo); }
+    const p = { W, H, L, R, T, B, parts: [], under: [], over: [], o, xk, yk };
+    const lin = (tk, a, b, flip) => {
+      if (tk.log) { const l0 = Math.log10(tk.lo), l1 = Math.log10(tk.hi); return [v => (v > 0 ? (flip ? b - (Math.log10(v) - l0) / (l1 - l0) * (b - a) : a + (Math.log10(v) - l0) / (l1 - l0) * (b - a)) : NaN), px => 10 ** (l0 + (flip ? b - px : px - a) / (b - a) * (l1 - l0))]; }
+      return [v => (flip ? b - (v - tk.lo) / (tk.hi - tk.lo) * (b - a) : a + (v - tk.lo) / (tk.hi - tk.lo) * (b - a)), px => tk.lo + (flip ? b - px : px - a) / (b - a) * (tk.hi - tk.lo)];
+    };
+    if (xcat) { p.xlev = o.x.levels.map(String); p.xb = (R - L) / Math.max(1, p.xlev.length); p.X = v => L + p.xb * (levelIndex(p.xlev, v) + 0.5); }
+    else {
+      const n = o.x.n || Math.max(3, Math.round((R - L) / 70));
+      let tk = o.x.ticks || ticks(o.x.min, o.x.max, n, o.x.pad !== false);
+      if (hasCfg(cx)) tk = cfgTicks(o.x.ticks ? tk.lo : o.x.min, o.x.ticks ? tk.hi : o.x.max, n, !o.x.ticks && o.x.pad !== false, cx);
+      p.xt = tk; [p.X, p.Xinv] = lin(tk, L, R, false);
+    }
+    if (ycat) { p.ylev = o.y.levels.map(String); p.yb = (B - T) / Math.max(1, p.ylev.length); p.Y = v => B - p.yb * (levelIndex(p.ylev, v) + 0.5); }
+    else {
+      const n = o.y.n || Math.max(3, Math.round((B - T) / 45));
+      let tk = o.y.ticks || ticks(o.y.min, o.y.max, n, o.y.pad !== false);
+      if (hasCfg(cy)) tk = cfgTicks(o.y.ticks ? tk.lo : o.y.min, o.y.ticks ? tk.hi : o.y.max, n, !o.y.ticks && o.y.pad !== false, cy);
+      p.yt = tk; [p.Y, p.Yinv] = lin(tk, T, B, true);
+    }
+    if (Plot.cur && Plot.cur._axKeys) { if (!xcat) Plot.cur._axKeys.add(xk); if (!ycat) Plot.cur._axKeys.add(yk); }
     p.add = s => { p.parts.push(s); return p; };
     p.clip = 'clp' + (++clipN);
+    const minorOf = (tk, c) => {
+      const m = Math.max(0, Math.min(9, Math.round(c.minor || 0))); if (!m || tk.ticks.length < 2) return [];
+      const out = [];
+      if (tk.log) { for (const t of tk.ticks) for (let k = 2; k <= 9; k++) { const v = t * k; if (v < tk.hi && !tk.ticks.includes(v)) out.push(v); } return out; }
+      const st = tk.ticks[1] - tk.ticks[0];
+      for (let v = tk.ticks[0] - st; v <= tk.hi; v += st) for (let k = 1; k <= m; k++) { const u = v + st * k / (m + 1); if (u > tk.lo && u < tk.hi) out.push(u); }
+      return out;
+    };
     p.svg = (attrs = '') => {
       let g = '';
+      const xl = labelWith(cx), yl = labelWith(cy);
       if (o.grid !== false) {
-        if (p.xt && o.xgrid !== false) for (const t of p.xt.ticks) { const x = p.X(t); if (x > L + 0.5 && x < R - 0.5) g += `<line class="gline" x1="${x}" x2="${x}" y1="${T}" y2="${B}"/>`; }
-        if (p.yt) for (const t of p.yt.ticks) { const y = p.Y(t); if (y > T + 0.5 && y < B - 0.5) g += `<line class="gline" x1="${L}" x2="${R}" y1="${y}" y2="${y}"/>`; }
+        if (p.xt) {
+          if (cx.minorGrid) for (const t of minorOf(p.xt, { minor: cx.minor || 1 })) { const x = p.X(t); g += `<line class="gline minor" x1="${x}" x2="${x}" y1="${T}" y2="${B}"/>`; }
+          if (o.xgrid !== false && cx.grid !== false) for (const t of p.xt.ticks) { const x = p.X(t); if (x > L + 0.5 && x < R - 0.5) g += `<line class="gline" x1="${x}" x2="${x}" y1="${T}" y2="${B}"/>`; }
+        }
+        if (p.yt) {
+          if (cy.minorGrid) for (const t of minorOf(p.yt, { minor: cy.minor || 1 })) { const y = p.Y(t); g += `<line class="gline minor" x1="${L}" x2="${R}" y1="${y}" y2="${y}"/>`; }
+          if (cy.grid !== false) for (const t of p.yt.ticks) { const y = p.Y(t); if (y > T + 0.5 && y < B - 0.5) g += `<line class="gline" x1="${L}" x2="${R}" y1="${y}" y2="${y}"/>`; }
+        }
+      }
+      // reference lines and reference points
+      let refs = '';
+      const refLine = (r, isX) => {
+        const v = +r.v; if (!isNum(v)) return;
+        const pos = isX ? p.X(v) : p.Y(v); if (!isFinite(pos) || (isX ? pos < L - 0.5 || pos > R + 0.5 : pos < T - 0.5 || pos > B + 0.5)) return;
+        const col = r.color || '#d9412b', dash = DASH[r.style || 'solid'] || '', w = +r.width || 1.5;
+        refs += isX ? `<line x1="${pos}" x2="${pos}" y1="${T}" y2="${B}" stroke="${esc(col)}" stroke-width="${w}" ${dash ? `stroke-dasharray="${dash}"` : ''}/>` : `<line x1="${L}" x2="${R}" y1="${pos}" y2="${pos}" stroke="${esc(col)}" stroke-width="${w}" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`;
+        if (r.label) refs += isX ? `<text class="reflab" x="${pos + 3}" y="${T + 11}" fill="${esc(col)}">${esc(r.label)}</text>` : `<text class="reflab" x="${R - 3}" y="${pos - 3}" text-anchor="end" fill="${esc(col)}">${esc(r.label)}</text>`;
+      };
+      if (p.xt) [...(cx.refs || []), ...scopedRefs(xk)].forEach(r => refLine(r, true));
+      if (p.yt) [...(cy.refs || []), ...scopedRefs(yk)].forEach(r => refLine(r, false));
+      const markLists = ['', ...scopes].map(s => { const k = `${xk}|${yk}` + (s ? '@' + s : ''); return { k, list: (Plot.cur && Plot.cur.marks && Plot.cur.marks[k]) || [] }; });
+      if (p.xt && p.yt) for (const { k: mkey, list: marks } of markLists) for (const m of marks) {
+        const x = p.X(+m.x), y = p.Y(+m.y); if (!isFinite(x) || !isFinite(y) || x < L || x > R || y < T || y > B) continue;
+        const col = m.color || '#8e44ad', s = 6;
+        const shape = m.shape === 'square' ? `<rect x="${x - s}" y="${y - s}" width="${2 * s}" height="${2 * s}"/>` : m.shape === 'triangle' ? `<path d="M${x},${y - s - 1}L${x + s},${y + s - 1}L${x - s},${y + s - 1}Z"/>` : m.shape === 'cross' ? `<path d="M${x - s},${y - s}L${x + s},${y + s}M${x + s},${y - s}L${x - s},${y + s}" stroke-width="2.4"/>` : m.shape === 'circle' ? `<circle cx="${x}" cy="${y}" r="${s}"/>` : `<path d="M${x},${y - s - 1}L${x + s + 1},${y}L${x},${y + s + 1}L${x - s - 1},${y}Z"/>`;
+        refs += `<g class="refpt" fill="${esc(col)}" stroke="${esc(col)}" data-action="refpt" data-key="${esc(mkey)}" data-i="${marks.indexOf(m)}"><title>${esc(m.label || '')} (${fmt(+m.x, 6)}, ${fmt(+m.y, 6)})</title>${shape}</g>`;
+        if (m.label) refs += `<text class="reflab" x="${x + 9}" y="${y - 7}" fill="${esc(col)}">${esc(m.label)}</text>`;
+        if (m.guides) refs += `<line x1="${L}" x2="${x}" y1="${y}" y2="${y}" stroke="${esc(col)}" stroke-dasharray="3 3"/><line x1="${x}" x2="${x}" y1="${y}" y2="${B}" stroke="${esc(col)}" stroke-dasharray="3 3"/>`;
       }
       let ax = '';
       if (!o.noXAxis) {
-        if (p.xt) for (const t of p.xt.ticks) { const x = p.X(t); ax += `<line class="tick" x1="${x}" x2="${x}" y1="${B}" y2="${B + 4}"/><text class="tl" x="${x}" y="${B + 15}" text-anchor="middle">${tickLabel(t)}</text>`; }
+        if (p.xt) {
+          // thin out labels that would overlap (every tick mark is still drawn)
+          const tk = p.xt.ticks, labs = tk.map(xl), gap = tk.length > 1 ? Math.abs(p.X(tk[1]) - p.X(tk[0])) : 999;
+          const every = Math.max(1, Math.ceil((Math.max(...labs.map(l => String(l).length)) * 6.3 + 8) / Math.max(1, gap)));
+          tk.forEach((t, i) => { const x = p.X(t); ax += `<line class="tick" x1="${x}" x2="${x}" y1="${B}" y2="${B + 4}"/>${i % every === 0 ? `<text class="tl" x="${x}" y="${B + 15}" text-anchor="middle">${labs[i]}</text>` : ''}`; });
+        }
         else p.xlev.forEach((lv, i) => {
+          // thousands of categories: label (and tick) only every k-th one so the axis stays readable and light
+          const every = Math.max(1, Math.ceil(p.xlev.length / Math.max(1, (R - L) / (rot ? 24 : 40))));
+          if (i % every) return;
           const x = L + p.xb * (i + 0.5);
           const lab = esc(lv.length > 14 ? lv.slice(0, 13) + '…' : lv);
           ax += rot ? `<text class="tl" transform="translate(${x + 3},${B + 10}) rotate(-40)" text-anchor="end">${lab}</text>` : `<text class="tl" x="${x}" y="${B + 15}" text-anchor="middle">${lab}</text>`;
-          if (i) ax += `<line class="tick" x1="${L + p.xb * i}" x2="${L + p.xb * i}" y1="${B}" y2="${B + 4}"/>`;
+          if (i && every === 1) ax += `<line class="tick" x1="${L + p.xb * i}" x2="${L + p.xb * i}" y1="${B}" y2="${B + 4}"/>`;
         });
+        if (p.xt && cx.minor && !cx.minorGrid) for (const t of minorOf(p.xt, cx)) { const x = p.X(t); ax += `<line class="tick" x1="${x}" x2="${x}" y1="${B}" y2="${B + 2.5}"/>`; }
         if (o.xLabel) ax += `<text class="axl" x="${(L + R) / 2}" y="${H - 6}" text-anchor="middle">${esc(o.xLabel)}</text>`;
+        if (p.xt) ax += `<rect class="axhit" data-axis="x" x="${L}" y="${B}" width="${R - L}" height="${H - B}"><title>Double-click for Axis Settings</title></rect>`;
       }
       if (!o.noYAxis) {
-        if (p.yt) for (const t of p.yt.ticks) { const y = p.Y(t); ax += `<line class="tick" x1="${L - 4}" x2="${L}" y1="${y}" y2="${y}"/><text class="tl" x="${L - 6}" y="${y + 3.5}" text-anchor="end">${tickLabel(t)}</text>`; }
-        else p.ylev.forEach((lv, i) => { const y = B - p.yb * (i + 0.5); ax += `<text class="tl" x="${L - 6}" y="${y + 3.5}" text-anchor="end">${esc(lv.length > 10 ? lv.slice(0, 9) + '…' : lv)}</text>`; });
+        if (p.yt) for (const t of p.yt.ticks) { const y = p.Y(t); ax += `<line class="tick" x1="${L - 4}" x2="${L}" y1="${y}" y2="${y}"/><text class="tl" x="${L - 6}" y="${y + 3.5}" text-anchor="end">${yl(t)}</text>`; }
+        else p.ylev.forEach((lv, i) => { if (i % Math.max(1, Math.ceil(p.ylev.length / Math.max(1, (B - T) / 13)))) return; const y = B - p.yb * (i + 0.5); ax += `<text class="tl" x="${L - 6}" y="${y + 3.5}" text-anchor="end">${esc(lv.length > 10 ? lv.slice(0, 9) + '…' : lv)}</text>`; });
+        if (p.yt && cy.minor && !cy.minorGrid) for (const t of minorOf(p.yt, cy)) { const y = p.Y(t); ax += `<line class="tick" x1="${L - 2.5}" x2="${L}" y1="${y}" y2="${y}"/>`; }
         if (o.yLabel) ax += `<text class="axl" transform="translate(13,${(T + B) / 2}) rotate(-90)" text-anchor="middle">${esc(o.yLabel)}</text>`;
+        if (p.yt) ax += `<rect class="axhit" data-axis="y" x="0" y="${T}" width="${L}" height="${B - T}"><title>Double-click for Axis Settings</title></rect>`;
       }
-      return `<svg class="plot" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" ${attrs}>
+      const geo = { L, R, T, B, xk, yk, scopes, x: p.xt ? { lo: p.xt.lo, hi: p.xt.hi, log: !!p.xt.log } : null, y: p.yt ? { lo: p.yt.lo, hi: p.yt.hi, log: !!p.yt.log } : null };
+      return `<svg class="plot" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" data-geo="${esc(JSON.stringify(geo))}" ${attrs}>
         <defs><clipPath id="${p.clip}"><rect x="${L}" y="${T}" width="${R - L}" height="${B - T}"/></clipPath></defs>
         <rect class="plotbg" x="${L}" y="${T}" width="${R - L}" height="${B - T}"/>${g}${p.under.join('')}
-        <g clip-path="url(#${p.clip})">${p.parts.join('')}</g>${p.over.join('')}
+        <g clip-path="url(#${p.clip})">${p.parts.join('')}</g>${p.over.join('')}${refs}
         <rect class="frame" x="${L}" y="${T}" width="${R - L}" height="${B - T}"/>${ax}</svg>`;
     };
     return p;
@@ -73,6 +174,8 @@ const Plot = (() => {
   function pt(t, r, x, y, opt = {}) {
     const st = t.rows[r];
     if (st.hid || !isFinite(x) || !isFinite(y)) return '';
+    // very large tables: draw a fixed pseudo-random sample of points (statistics still use all rows); selected rows always show
+    if (t.nrows > POINT_LIMIT && !st.sel && hash01(r) * t.nrows > POINT_LIMIT) return '';
     const color = opt.color || st.color || '#2b2b2b';
     const rad = (opt.r || 2.7) + (st.sel ? 1.1 : 0);
     const dim = t.selCount && !st.sel ? ' dim' : '';
@@ -80,7 +183,15 @@ const Plot = (() => {
     if (st.lab) s += `<text class="ptlab" x="${(x + 5).toFixed(1)}" y="${(y - 4).toFixed(1)}">${esc(t.labelValue(r))}</text>`;
     return s;
   }
-  const line = (pts, cls = 'fit', style = '') => pts.length < 2 ? '' : `<polyline class="${cls}" style="${style}" points="${pts.filter(p => isFinite(p[0]) && isFinite(p[1])).map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}"/>`;
+  /** very long lines (e.g. 1M categories): keep first/min/max/last per half-pixel column, which looks identical */
+  function decimate(pts) {
+    if (pts.length < 6000) return pts;
+    const out = []; let col = null, first, lo, hi, last;
+    const flush = () => { if (col === null) return; const seg = [first, lo, hi, last].filter((q, i, a) => a.indexOf(q) === i); seg.sort((a, b) => a[2] - b[2]); for (const q of seg) out.push([q[0], q[1]]); };
+    pts.forEach((p, i) => { const c = Math.round(p[0] * 2); const q = [p[0], p[1], i]; if (c !== col) { flush(); col = c; first = lo = hi = last = q; } else { if (p[1] < lo[1]) lo = q; if (p[1] > hi[1]) hi = q; last = q; } });
+    flush(); return out;
+  }
+  const line = (pts, cls = 'fit', style = '') => { if (pts.length < 2) return ''; pts = decimate(pts.filter(p => isFinite(p[0]) && isFinite(p[1]))); return `<polyline class="${cls}" style="${style}" points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}"/>`; };
   const hline = (p, y, cls = 'ref', style = '') => `<line class="${cls}" style="${style}" x1="${p.L}" x2="${p.R}" y1="${p.Y(y)}" y2="${p.Y(y)}"/>`;
   const vline = (p, x, cls = 'ref', style = '') => `<line class="${cls}" style="${style}" x1="${p.X(x)}" x2="${p.X(x)}" y1="${p.T}" y2="${p.B}"/>`;
 
@@ -142,5 +253,6 @@ const Plot = (() => {
     return { edges, bw };
   }
 
-  return { niceNum, ticks, frame, pt, line, hline, vline, bar, boxStats, boxPlot, legend, bins };
+  const scale = () => { const v = +Prefs.get('plotScale'); return v > 0 ? v : 1.3; };
+  return { scale, cur: null, niceNum, ticks, frame, pt, line, hline, vline, bar, boxStats, boxPlot, legend, bins };
 })();
