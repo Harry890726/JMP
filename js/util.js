@@ -62,6 +62,10 @@ function rng(seed = 1) {
   return f;
 }
 
+/** position of a value in a level list, via a cached Map (indexOf on thousands of levels is quadratic) */
+const _lvIx = new WeakMap();
+function levelIndex(levels, v) { let m = _lvIx.get(levels); if (!m) { m = new Map(); levels.forEach((l, i) => { const k = String(l); if (!m.has(k)) m.set(k, i); }); _lvIx.set(levels, m); } const i = m.get(String(v)); return i === undefined ? -1 : i; }
+const LINE_DASH = { Solid: '', Dashed: '6 4', Dotted: '1.5 3', 'Dash Dot': '7 3 1.5 3', 'Long Dash': '12 5' };
 const PALETTE = ['#2f6bc6', '#d9412b', '#2e9a3a', '#f39c12', '#8e44ad', '#16a2b8', '#d6487e', '#7a9a01', '#a0522d', '#34495e',
   '#5dade2', '#e74c3c', '#58d68d', '#f5b041', '#af7ac5'];
 

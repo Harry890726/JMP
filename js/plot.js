@@ -74,14 +74,14 @@ const Plot = (() => {
       if (tk.log) { const l0 = Math.log10(tk.lo), l1 = Math.log10(tk.hi); return [v => (v > 0 ? (flip ? b - (Math.log10(v) - l0) / (l1 - l0) * (b - a) : a + (Math.log10(v) - l0) / (l1 - l0) * (b - a)) : NaN), px => 10 ** (l0 + (flip ? b - px : px - a) / (b - a) * (l1 - l0))]; }
       return [v => (flip ? b - (v - tk.lo) / (tk.hi - tk.lo) * (b - a) : a + (v - tk.lo) / (tk.hi - tk.lo) * (b - a)), px => tk.lo + (flip ? b - px : px - a) / (b - a) * (tk.hi - tk.lo)];
     };
-    if (xcat) { p.xlev = o.x.levels.map(String); p.xb = (R - L) / Math.max(1, p.xlev.length); p.X = v => L + p.xb * (p.xlev.indexOf(String(v)) + 0.5); }
+    if (xcat) { p.xlev = o.x.levels.map(String); p.xb = (R - L) / Math.max(1, p.xlev.length); p.X = v => L + p.xb * (levelIndex(p.xlev, v) + 0.5); }
     else {
       const n = o.x.n || Math.max(3, Math.round((R - L) / 70));
       let tk = o.x.ticks || ticks(o.x.min, o.x.max, n, o.x.pad !== false);
       if (hasCfg(cx)) tk = cfgTicks(o.x.ticks ? tk.lo : o.x.min, o.x.ticks ? tk.hi : o.x.max, n, !o.x.ticks && o.x.pad !== false, cx);
       p.xt = tk; [p.X, p.Xinv] = lin(tk, L, R, false);
     }
-    if (ycat) { p.ylev = o.y.levels.map(String); p.yb = (B - T) / Math.max(1, p.ylev.length); p.Y = v => B - p.yb * (p.ylev.indexOf(String(v)) + 0.5); }
+    if (ycat) { p.ylev = o.y.levels.map(String); p.yb = (B - T) / Math.max(1, p.ylev.length); p.Y = v => B - p.yb * (levelIndex(p.ylev, v) + 0.5); }
     else {
       const n = o.y.n || Math.max(3, Math.round((B - T) / 45));
       let tk = o.y.ticks || ticks(o.y.min, o.y.max, n, o.y.pad !== false);

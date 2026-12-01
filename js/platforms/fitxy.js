@@ -47,13 +47,14 @@ Platforms.fitxy = {
     const design = (x, deg) => { const r = [1]; if (deg >= 1) r.push(x); for (let d = 2; d <= deg; d++) r.push((x - xm) ** d); return r; };
     let reports = '';
     fits.forEach((f, fi) => {
-      const color = FIT_COLORS[fi % FIT_COLORS.length];
+      const color = f.color || FIT_COLORS[fi % FIT_COLORS.length];
+      const LS = (f.lw ? `;stroke-width:${f.lw}` : '') + (f.dash && LINE_DASH[f.dash] ? `;stroke-dasharray:${LINE_DASH[f.dash]}` : '');
       const X = xs.map(x => design(x, f.deg));
       const m = S.ols(X, ys);
       if (!m) { reports += ctx.note('Fit is singular.'); return; }
       const grid = []; for (let i = 0; i <= 120; i++) grid.push(p.xt.lo + (p.xt.hi - p.xt.lo) * i / 120);
       const yhat = x => S.dot(design(x, f.deg), m.b);
-      p.add(Plot.line(grid.map(x => [p.X(x), p.Y(yhat(x))]), 'fit', `stroke:${color}`));
+      p.add(Plot.line(grid.map(x => [p.X(x), p.Y(yhat(x))]), 'fit', `stroke:${color}${LS}`));
       const tc = S.tInv(0.975, m.dfe);
       if (f.cf || f.ci) for (const [flag, extra] of [[f.cf, 0], [f.ci, 1]]) {
         if (!flag) continue;
@@ -99,6 +100,7 @@ Platforms.fitxy = {
           { label: 'Confid Curves Fit', checked: !!f.cf, action: () => upd({ cf: !f.cf }) },
           { label: 'Confid Curves Indiv', checked: !!f.ci, action: () => upd({ ci: !f.ci }) },
           { label: 'Plot Residuals', checked: !!f.res, action: () => upd({ res: !f.res }) },
+          { label: 'Line Color / Width / Style...', action: () => UI.pickColor({ title: `${name}: line`, color: color, line: true, width: f.lw || 1.5, dash: f.dash || 'Solid' }).then(v => { if (v === 'auto') upd({ color: undefined, lw: undefined, dash: undefined }); else if (v) upd({ color: v.color, lw: v.width, dash: v.dash }); }) },
           '-', save('Save Predicteds', m.pred), save('Save Residuals', m.resid),
           f.deg >= 1 ? { label: 'Save Prediction Formula', action: () => saveColumn(t, `Pred Formula ${yn}`, null, m.b.map((b, i) => i === 0 ? `${b}` : i === 1 ? `${b} * :"${xn}"` : `${b} * (:"${xn}" - ${xm})^${i}`).join(' + ')) } : null,
           '-', { label: 'Remove Fit', action: () => setFits(ctx.opt(K('fits'), []).filter((_, j) => j !== fi)) },
@@ -265,7 +267,7 @@ Platforms.fitxy = {
       const Fw = (S.sum(groups.map((g, i) => w[i] * (S.mean(g.vals) - mw) ** 2)) / (k - 1)) / (1 + 2 * (k - 2) * lam / (k * k - 1));
       const dfw2 = (k * k - 1) / (3 * lam);
       html += ctx.outline('Tests that the Variances are Equal',
-        ctx.table([{ h: 'Level', a: 'l' }, 'Count', 'Std Dev', 'MeanAbsDif to Mean', 'MeanAbsDif to Median'], groups.map(g => [String(g.level), g.vals.length, S.sd(g.vals), S.mean(g.vals.map(v => Math.abs(v - S.mean(g.vals)))), S.mean(g.vals.map(v => Math.abs(v - S.median(g.vals))))])) +
+        ctx.table([{ h: 'Level', a: 'l' }, 'Count', 'Std Dev', 'MeanAbsDif to Mean', 'MeanAbsDif to Median'], groups.map(g => { const m = S.mean(g.vals), md = S.median(g.vals); return [String(g.level), g.vals.length, S.sd(g.vals), S.mean(g.vals.map(v => Math.abs(v - m))), S.mean(g.vals.map(v => Math.abs(v - md)))]; })) +
         ctx.table([{ h: 'Test', a: 'l' }, 'F Ratio', 'DFNum', 'DFDen', 'p-Value'], [['Brown-Forsythe', bf.F, bf.dfb, bf.dfw, { p: bf.p }], ['Levene', lv.F, lv.dfb, lv.dfw, { p: lv.p }], ['Bartlett', B / (k - 1), k - 1, '•', { p: S.chi2Surv(B, k - 1) }]]) +
         ctx.outline('Welch\'s Test', `<div class="small">Welch Anova testing Means Equal, allowing Std Devs Not Equal</div>` + ctx.table(['F Ratio', 'DFNum', 'DFDen', 'Prob &gt; F'], [[Fw, k - 1, dfw2, { p: S.fSurv(Fw, k - 1, dfw2) }]]), { key: K('welch') }), { key: K('uvt') });
     }

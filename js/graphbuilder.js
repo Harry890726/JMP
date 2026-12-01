@@ -20,6 +20,8 @@ const GB_STATS = ['None', 'N', 'Mean', 'Median', 'Mode', 'Geometric Mean', 'Min'
 const GB_ERR = ['None', 'Range', 'Interquartile Range', 'Standard Error', 'Standard Deviation', 'Confidence Interval', 'Median Absolute Deviation', 'Custom Interval', 'Two-way Interval'];
 const GB_CUSTOM = ['Standard Error × k', 'Standard Deviation × k', 'Confidence Level', 'Percentiles', 'Interval Column'];
 const GB_TWOWAY = ['Standard Error', 'Standard Deviation', 'Confidence Interval', 'Range', 'Interquartile Range', 'Median Absolute Deviation'];
+const GB_LINE_ELS = ['smoother', 'linefit', 'ellipse', 'line', 'area'];
+const GB_EL_DEFAULT_COLOR = { smoother: '#2f6bc6', linefit: '#d9412b', ellipse: '#8e44ad', line: '#2f6bc6', area: '#7ea3d4', bar: '#7ea3d4', histogram: '#7ea3d4', box: '#333333', points: '#2b2b2b' };
 const GB_ZONES = { x: 'X', y: 'Y', gx: 'Group X', gy: 'Group Y', wrap: 'Wrap', ov: 'Overlay', color: 'Color', size: 'Size', interval: 'Interval', freq: 'Freq', page: 'Page' };
 const GB_PALETTES = {
   Default: PALETTE,
@@ -224,6 +226,11 @@ Platforms.graphbuilder = {
         case 'heatmap': case 'pie': rows = row('Labels', chk(i, 'labels', e.labels)); break;
         case 'caption': rows = row('Summary Statistic', sel(i, 'stat', GB_STATS.filter(s => s !== 'None'), e.stat)) + row('Variable', sel(i, 'col', ['y', 'x'], e.col)) + row('Location', sel(i, 'loc', ['Top Right', 'Top Left', 'Bottom Right', 'Bottom Left'], e.loc)); break;
       }
+      if (GB_EL_DEFAULT_COLOR[e.type]) {
+        const lineEl = GB_LINE_ELS.includes(e.type);
+        const sw = `<i style="border-top-color:${e.color || GB_EL_DEFAULT_COLOR[e.type]};border-top-width:${lineEl ? Math.max(2, e.lw || 2) : 8}px${lineEl && e.dash && e.dash !== 'Solid' ? ';border-top-style:dashed' : ''}"></i>`;
+        rows += row(lineEl ? 'Line Color / Style' : 'Color', `<button type="button" class="gbp-color" data-action="gbpcolor" data-i="${i}" title="${o.ov !== undefined ? 'Overrides the Overlay colors for this element; use the legend to color each group' : 'Change color'}">${sw}${e.color ? esc(e.color) : 'Automatic'}</button>`);
+      }
       const open = (o.openEls || [0]).includes(i);
       return `<div class="gbp ${open ? '' : 'closed'}"><div class="gbp-h" data-action="gbpopen" data-i="${i}"><span class="tri"></span><b>${esc(lab)}</b>${e.auto ? '<span class="mut small">auto</span>' : `<span class="gbp-x" data-action="gbprm" data-i="${i}" title="Remove element">✕</span>`}</div><div class="gbp-b">${rows || '<span class="small mut">No options</span>'}</div></div>`;
     }).join('')}</div>`;
@@ -278,12 +285,14 @@ Platforms.graphbuilder = {
     const xCat = isCat('x'), yCat = isCat('y');
     const pal = GB_PALETTES[o.palette || 'Default'], grad = GB_GRADIENTS[o.gradient || 'Blue to Red'];
     const ovL = o.ov !== undefined ? levelsOf(o.ov) : [null];
-    const ovColor = l => l === null ? null : pal[ovL.indexOf(l) % pal.length];
+    const lvColors = ci => ((o.levelColors || {})[t.columns[ci].name]) || {};
+    const ovLC = o.ov !== undefined ? lvColors(o.ov) : {};
+    const ovColor = l => l === null ? null : ovLC[l] || pal[levelIndex(ovL, l) % pal.length];
     // color zone
     let colorOf = () => null, legendHtml = '';
     if (o.color !== undefined) {
       const ci = o.color;
-      if (isCat('color')) { const lv = levelsOf(ci); colorOf = r => pal[lv.indexOf(catKey(ci, r)) % pal.length]; legendHtml += this.legendCat(t.columns[ci].name, lv, l => pal[lv.indexOf(l) % pal.length], 'color'); }
+      if (isCat('color')) { const lv = levelsOf(ci), lc = lvColors(ci); const cOf = l => lc[l] || pal[levelIndex(lv, l) % pal.length]; colorOf = r => cOf(catKey(ci, r)); legendHtml += this.legendCat(t.columns[ci].name, lv, cOf, 'color'); }
       else { let lo = Infinity, hi = -Infinity; for (const r of allRows) { const v = val(ci, r); if (v < lo) lo = v; if (v > hi) hi = v; } colorOf = r => lerpColor(grad, (val(ci, r) - lo) / (hi - lo || 1)); legendHtml += `<div class="gb-leg"><div class="b small">${esc(t.columns[ci].name)}</div><div class="gb-grad" style="background:linear-gradient(90deg,${grad.join(',')})"></div><div class="gb-gradl small"><span>${fmt(lo, 4)}</span><span>${fmt(hi, 4)}</span></div></div>`; }
     }
     if (o.ov !== undefined) legendHtml = this.legendCat(t.columns[o.ov].name, ovL, ovColor, 'ov') + legendHtml;
@@ -351,7 +360,7 @@ Platforms.graphbuilder = {
             const m = new Map();
             for (const r of g.rows) { const k = String(xKey(r)); if (!m.has(k)) m.set(k, { x: xKey(r), rows: [] }); m.get(k).rows.push(r); }
             let cells = [...m.values()];
-            if (xCat) cells.sort((a, b) => xs.levels.indexOf(String(a.x)) - xs.levels.indexOf(String(b.x))); else if (o.x !== undefined) cells.sort((a, b) => a.x - b.x);
+            if (xCat) cells.sort((a, b) => levelIndex(xs.levels, a.x) - levelIndex(xs.levels, b.x)); else if (o.x !== undefined) cells.sort((a, b) => a.x - b.x);
             cells.forEach(c => {
               const v = c.rows.map(yv), w = wOf ? c.rows.map(wOf) : null;
               c.v = useCount ? (w ? S.sum(w) : c.rows.length) : GBStat.compute(stat, v, w);
@@ -433,7 +442,7 @@ Platforms.graphbuilder = {
       const scopes = [pageTag, panelBits.length ? [pageTag, ...panelBits].filter(Boolean).join(' · ') : ''];
       const p = Plot.frame({ noScale: true, scopes, xKey: o.x !== undefined ? t.columns[o.x].name : '', yKey: yNum || yCat ? t.columns[o.y].name : countMode ? 'Count' : '', w: pw + (first ? 60 : 0) + (P.col === ncol - 1 ? 14 : 0), h: ph + (last ? (rot ? 64 : 42) : 0), x: xs, y: ys, ml: first ? 60 : 6, mb: last ? (rot ? 64 : 42) : 6, mt: 6, mr: P.col === ncol - 1 ? 18 : 6,
         noXAxis: !last, noYAxis: !first || yNone, grid: show.grid, xLabel: last && show.xtitle && o.x !== undefined ? t.columns[o.x].name : '', yLabel: first && show.ytitle ? (yNum || yCat ? t.columns[o.y].name : countMode ? (els.some(e => e.stat && e.stat.startsWith('%')) ? 'Percent' : 'Count') : '') : '' });
-      const PX = (u, off = 0) => p.xlev ? p.L + p.xb * (xs.levels.indexOf(String(u)) + 0.5 + off) : p.X(u);
+      const PX = (u, off = 0) => p.xlev ? p.L + p.xb * (levelIndex(xs.levels, u) + 0.5 + off) : p.X(u);
       const PY = u => p.ylev ? p.Y(u) : p.Y(u);
       const bandW = p.xlev ? p.xb : (p.R - p.L) / 20;
       for (const pr of prims) this.drawElement(ctx, p, pr, { PX, PY, xCat, yCat, yNum, yNone, xs, ys, ovColor, colorOf, sizeOf, wOf, ng, keep, bandW, val, catKey, o, alpha, panelRows: P.rows });
@@ -446,11 +455,13 @@ Platforms.graphbuilder = {
     return { html, legend: legendHtml, n: rows.length, notes };
   },
   legendCat(title, levels, colorFn, zone) {
-    return `<div class="gb-leg"><div class="b small">${esc(title)}</div>${levels.map((l, i) => `<div class="lgi gb-lgi" data-action="gbleg" data-zone="${zone}" data-l="${esc(l)}" title="Click to select these rows"><i style="background:${colorFn(l)}"></i>${esc(l)}</div>`).join('')}</div>`;
+    return `<div class="gb-leg"><div class="b small">${esc(title)}</div>${levels.map((l, i) => `<div class="lgi gb-lgi" data-action="gbleg" data-zone="${zone}" data-l="${esc(l)}" title="Click to select these rows · click the color box to change its color"><i class="lgsw" style="background:${colorFn(l)}"></i>${esc(l)}</div>`).join('')}</div>`;
   },
   drawElement(ctx, p, pr, E) {
     const t = ctx.t, e = pr.e, o = E.o, val = E.val;
-    const gColor = (l, def) => E.ovColor(l) || def;
+    const ovc = l => e.color || E.ovColor(l);
+    const gColor = (l, def) => ovc(l) || def;
+    const LS = (e.lw ? `;stroke-width:${e.lw}` : '') + (e.dash && LINE_DASH[e.dash] ? `;stroke-dasharray:${LINE_DASH[e.dash]}` : '');
     const ng = E.ng;
     const dodge = gi => ng > 1 ? (gi - (ng - 1) / 2) * 0.8 / ng : 0;
     const jitterOf = (r, gi) => {
@@ -459,12 +470,12 @@ Platforms.graphbuilder = {
       if (e.jitter === 'Positive Grid') return (hash01(r) * lim) * 0.5;
       return (hash01(r) - 0.5) * lim;
     };
-    const ptColor = (r, l) => E.colorOf(r) || E.ovColor(l) || undefined;
+    const ptColor = (r, l) => E.colorOf(r) || ovc(l) || undefined;
     const errBar = (x, lo, hi, color, band) => `<path class="fit" style="stroke:${color};stroke-width:1.2" d="M${x},${E.PY(lo)}V${E.PY(hi)}M${x - 4},${E.PY(lo)}h8M${x - 4},${E.PY(hi)}h8"/>`;
     const errOff = (o.errOffset || 0);
     if (pr.kind === 'twoway') {
       for (const q of pr.pts) {
-        const color = (q.sub !== null && q.sub !== undefined && o.color !== undefined ? GB_PALETTES[o.palette || 'Default'][(t.levels(o.color).map(String).indexOf(q.sub)) % GB_PALETTES[o.palette || 'Default'].length] : null) || gColor(q.group, '#2f6bc6');
+        const color = (q.sub !== null && q.sub !== undefined && o.color !== undefined ? GB_PALETTES[o.palette || 'Default'][levelIndex(t.levels(o.color).map(String), q.sub) % GB_PALETTES[o.palette || 'Default'].length] : null) || gColor(q.group, '#2f6bc6');
         const cx = p.X(q.x), cy = E.PY(q.y);
         if (q.ivy) p.add(`<path class="fit" style="stroke:${color};stroke-width:1.3" d="M${cx},${E.PY(q.ivy[0])}V${E.PY(q.ivy[1])}M${cx - 4},${E.PY(q.ivy[0])}h8M${cx - 4},${E.PY(q.ivy[1])}h8"/>`);
         if (q.ivx) p.add(`<path class="fit" style="stroke:${color};stroke-width:1.3" d="M${p.X(q.ivx[0])},${cy}H${p.X(q.ivx[1])}M${p.X(q.ivx[0])},${cy - 4}v8M${p.X(q.ivx[1])},${cy - 4}v8"/>`);
@@ -491,13 +502,13 @@ Platforms.graphbuilder = {
         } else if (e.type === 'area') {
           const base = pg.cells.map(c => [E.PX(c.x), c.base || 0]);
           if (pts.length) p.add(`<path d="M${pts.map(q => q[0] + ',' + E.PY(q[1] + (q[2].base || 0))).join('L')}L${[...base].reverse().map(q => q[0] + ',' + E.PY(q[1])).join('L')}Z" fill="${color}" opacity=".45"/>`);
-          p.add(Plot.line(pts.map(q => [q[0], E.PY(q[1] + (q[2].base || 0))]), 'fit', `stroke:${color};stroke-width:1.2`));
+          p.add(Plot.line(pts.map(q => [q[0], E.PY(q[1] + (q[2].base || 0))]), 'fit', `stroke:${color};stroke-width:1.2${LS}`));
         } else if (e.type === 'line') {
           let seq = pts.map(q => [q[0], E.PY(q[1])]);
           if (e.conn === 'Step') { const s = []; seq.forEach((q, i) => { if (i) s.push([q[0], seq[i - 1][1]]); s.push(q); }); seq = s; }
           if (e.conn === 'Centered Step') { const s = []; seq.forEach((q, i) => { const xl = i ? (seq[i - 1][0] + q[0]) / 2 : q[0], xr = i < seq.length - 1 ? (q[0] + seq[i + 1][0]) / 2 : q[0]; s.push([xl, q[1]], [xr, q[1]]); }); seq = s; }
           if (e.err !== 'None' && e.style === 'Band') { const up = pts.filter(q => q[2].iv); if (up.length) p.add(`<path d="M${up.map(q => q[0] + ',' + E.PY(q[2].iv[1])).join('L')}L${[...up].reverse().map(q => q[0] + ',' + E.PY(q[2].iv[0])).join('L')}Z" fill="${color}" opacity=".18"/>`); }
-          p.add(Plot.line(seq, 'fit', `stroke:${color}`));
+          p.add(Plot.line(seq, 'fit', `stroke:${color}${LS}`));
           pts.forEach(q => { p.add(`<circle cx="${q[0]}" cy="${E.PY(q[1])}" r="2.5" fill="${color}" data-rows="${q[2].rows.length < 5000 ? q[2].rows.join(',') : ''}"/>`); if (q[2].iv && e.style !== 'Band') p.add(errBar(q[0] + errOff * 20, q[2].iv[0], q[2].iv[1], color)); });
         } else { // points with summary statistic
           if (e.err !== 'None' && e.style === 'Band' && pts.length > 1) { const up = pts.filter(q => q[2].iv); p.add(`<path d="M${up.map(q => q[0] + ',' + E.PY(q[2].iv[1])).join('L')}L${[...up].reverse().map(q => q[0] + ',' + E.PY(q[2].iv[0])).join('L')}Z" fill="${color}" opacity=".18"/>`); }
@@ -533,7 +544,7 @@ Platforms.graphbuilder = {
           }
           break;
         }
-        case 'smoother': if (xNum && yNum && gr.length > 3) p.add(Plot.line(S.loess(gr.map(XS), gr.map(YS), e.span || 0.6, 60).map(([x, y]) => [p.X(x), p.Y(y)]), 'fit', `stroke:${E.ovColor(l) || '#2f6bc6'}`)); break;
+        case 'smoother': if (xNum && yNum && gr.length > 3) p.add(Plot.line(S.loess(gr.map(XS), gr.map(YS), e.span || 0.6, 60).map(([x, y]) => [p.X(x), p.Y(y)]), 'fit', `stroke:${ovc(l) || '#2f6bc6'}${LS}`)); break;
         case 'linefit': {
           if (!(xNum && yNum) || gr.length < 3) break;
           const deg = { Linear: 1, Quadratic: 2, Cubic: 3 }[e.deg] || 1;
@@ -542,9 +553,9 @@ Platforms.graphbuilder = {
           const m = S.ols(xsv.map(des), ysv); if (!m) break;
           const x0 = S.min(xsv), x1 = S.max(xsv), tc = S.tInv(1 - E.alpha / 2, m.dfe);
           const pts = []; for (let i = 0; i <= 40; i++) { const x = x0 + (x1 - x0) * i / 40; const d = des(x); pts.push([x, S.dot(d, m.b), tc * Math.sqrt(m.mse * S.quad(m.inv, d))]); }
-          const c = E.ovColor(l) || '#d9412b';
+          const c = ovc(l) || '#d9412b';
           if (e.conf) p.add(`<path d="M${pts.map(q => p.X(q[0]) + ',' + p.Y(q[1] + q[2])).join('L')}L${[...pts].reverse().map(q => p.X(q[0]) + ',' + p.Y(q[1] - q[2])).join('L')}Z" fill="${c}" opacity=".15"/>`);
-          p.add(Plot.line(pts.map(q => [p.X(q[0]), p.Y(q[1])]), 'fit', `stroke:${c}`));
+          p.add(Plot.line(pts.map(q => [p.X(q[0]), p.Y(q[1])]), 'fit', `stroke:${c}${LS}`));
           const eqs = `y = ${fmt(m.b[0], 4)}${m.b.slice(1).map((b, k) => ` ${b < 0 ? '−' : '+'} ${fmt(Math.abs(b), 4)}·${k ? '(x−x̄)' : 'x'}${k ? '^' + (k + 1) : ''}`).join('')}`;
           const wide = p.R - p.L > 30 + eqs.length * 5.6;
           const txt = [];
@@ -557,8 +568,8 @@ Platforms.graphbuilder = {
           if (!(xNum && yNum) || gr.length < 3) break;
           const xsv = gr.map(XS), ysv = gr.map(YS), mx = S.mean(xsv), my = S.mean(ysv), sx = S.sd(xsv), sy = S.sd(ysv), rr = S.corr(xsv, ysv), c2 = Math.sqrt(S.chi2Inv(+e.cov || 0.95, 2));
           const pts = []; for (let i = 0; i <= 72; i++) { const th = 2 * Math.PI * i / 72, u = Math.cos(th) * c2, v = Math.sin(th) * c2; pts.push([p.X(mx + sx * u), p.Y(my + rr * sy * u + sy * Math.sqrt(Math.max(0, 1 - rr * rr)) * v)]); }
-          const c = E.ovColor(l) || '#8e44ad';
-          p.add(Plot.line(pts, 'fit', `stroke:${c};fill:${c}1f`));
+          const c = ovc(l) || '#8e44ad';
+          p.add(Plot.line(pts, 'fit', `stroke:${c};fill:${/^#[0-9a-f]{6}$/i.test(c) ? c + '1f' : 'none'}${LS}`));
           break;
         }
         case 'box': {
@@ -569,7 +580,7 @@ Platforms.graphbuilder = {
             if (br.length < 2) return;
             const center = xl === null ? (o.x === undefined ? p.L + p.xb / 2 : (p.L + p.R) / 2) : E.PX(xl, dodge(gi));
             const w = Math.min(60, (p.xb || 80) * (e.width ?? 0.5) / ng);
-            p.add(Plot.boxPlot(p, t, br, br.map(YS), { vertical: true, center, width: w, color: E.ovColor(l) || '#333', meanDiamond: false, outliers: e.outliers !== false }));
+            p.add(Plot.boxPlot(p, t, br, br.map(YS), { vertical: true, center, width: w, color: ovc(l) || '#333', meanDiamond: false, outliers: e.outliers !== false }));
             if (e.mean) { const m = S.mean(br.map(YS)); p.add(`<path d="M${center - 5},${p.Y(m)}h10M${center},${p.Y(m) - 5}v10" stroke="#d9412b" stroke-width="1.5"/>`); }
           });
           break;
@@ -578,7 +589,7 @@ Platforms.graphbuilder = {
           const H = pr.H; if (!H || !xNum) break;
           const bins = H.edges.map(() => []); gr.forEach(r => bins[Math.floor((XS(r) - H.edges[0]) / H.bw + 1e-9)].push(r));
           const tot = (E.wOf ? S.sum(gr.map(E.wOf)) : gr.length) || 1;
-          bins.forEach((b, k) => { if (!b.length || k >= H.edges.length - 1) return; const h = E.wOf ? S.sum(b.map(E.wOf)) : b.length; p.add(Plot.bar(t, p.X(H.edges[k]), p.Y(0), p.X(H.edges[k + 1]), p.Y(e.density ? h / tot : h), b, { fill: E.ovColor(l) || '#7ea3d4' })); });
+          bins.forEach((b, k) => { if (!b.length || k >= H.edges.length - 1) return; const h = E.wOf ? S.sum(b.map(E.wOf)) : b.length; p.add(Plot.bar(t, p.X(H.edges[k]), p.Y(0), p.X(H.edges[k + 1]), p.Y(e.density ? h / tot : h), b, { fill: ovc(l) || '#7ea3d4' })); });
           break;
         }
         case 'heatmap': {
@@ -653,6 +664,30 @@ Platforms.graphbuilder = {
     if (k === 'x' || k === 'y') rep.opts.els = []; // new X/Y: choose suitable elements again
     rep.render();
   },
+  /** change the color of one Overlay / Color level from the legend */
+  levelColor(rep, x) {
+    const ci = rep.opts[x.dataset.zone], l = x.dataset.l; if (ci === undefined || !rep.t.columns[ci]) return;
+    const name = rep.t.columns[ci].name, cur = x.querySelector('i').style.background;
+    const hex = /rgb/.test(cur) ? '#' + cur.match(/\d+/g).slice(0, 3).map(v => (+v).toString(16).padStart(2, '0')).join('') : cur;
+    UI.pickColor({ title: `Color: ${name} = ${l}`, color: hex }).then(v => {
+      if (v === null || v === undefined) return;
+      const all = rep.opts.levelColors = { ...(rep.opts.levelColors || {}) }; const m = all[name] = { ...(all[name] || {}) };
+      if (v === 'auto') delete m[l]; else m[l] = v.color;
+      if (!Object.keys(m).length) delete all[name];
+      rep.render();
+    });
+  },
+  /** change an element's color (and line width/style for line elements) */
+  elementColor(rep, i) {
+    const els = this.materialize(rep); const e = els[i]; if (!e) return;
+    const line = GB_LINE_ELS.includes(e.type);
+    UI.pickColor({ title: `${(GB_ELEMENTS.find(x => x[0] === e.type) || [0, e.type])[1]} color`, color: e.color || GB_EL_DEFAULT_COLOR[e.type] || '#2f6bc6', line, width: e.lw || 1.5, dash: e.dash || 'Solid' }).then(v => {
+      if (v === null || v === undefined) return;
+      const n = { ...els[i] };
+      if (v === 'auto') { delete n.color; delete n.lw; delete n.dash; } else { n.color = v.color; if (line) { n.lw = v.width; n.dash = v.dash; } }
+      els[i] = n; rep.render();
+    });
+  },
   launchAnalysis(R) {
     const o = R.opts, t = R.t;
     if (o.x !== undefined && o.y !== undefined) new Report(t, 'fitxy', { y: [o.y], x: [o.x] });
@@ -711,7 +746,9 @@ Platforms.graphbuilder = {
     gbclear(rep, x) { const z = x.dataset.zone; delete rep.opts[z]; if (z === 'x' || z === 'y') rep.opts.els = []; rep.render(); },
     gbreset(rep) { rep.opts = { els: [] }; rep.render(); },
     gbdone(rep) { rep.opts.done = true; rep.render(); },
+    gbpcolor(rep, x) { Platforms.graphbuilder.elementColor(rep, +x.dataset.i); },
     gbleg(rep, x, ev) {
+      if (ev.target.closest('.lgsw')) return Platforms.graphbuilder.levelColor(rep, x);
       const t = rep.t, ci = rep.opts[x.dataset.zone], l = x.dataset.l;
       const rows = []; const v = t.columns[ci].values;
       for (let r = 0; r < t.nrows; r++) { const k = DataTable.isMissing(v[r]) ? '(missing)' : String(v[r]); if (k === l) rows.push(r); }

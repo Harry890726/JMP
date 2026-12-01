@@ -139,7 +139,7 @@ Platforms.kmeans = {
     const km = S.kmeans(pts, k, 11);
     ctx.rep._km = { rows, km };
     const unscale = (c, i) => ctx.spec.std ? c * sds[i] + means[i] : c;
-    let html = ctx.outline('Cluster Summary', ctx.table(['Cluster', 'Count', 'Within SS'], km.sizes.map((s, c) => [c + 1, s, km.within[c]])) + `<div class="small">CCC-like ratio: between/total SS = ${fmt(1 - S.sum(km.within) / S.sum(pts.map(p => p.reduce((a, v, i) => a + (v - S.mean(pts.map(q => q[i]))) ** 2, 0))), 4)}</div>`, { key: 'cs' });
+    let html = ctx.outline('Cluster Summary', ctx.table(['Cluster', 'Count', 'Within SS'], km.sizes.map((s, c) => [c + 1, s, km.within[c]])) + `<div class="small">CCC-like ratio: between/total SS = ${fmt(1 - S.sum(km.within) / (() => { const cm = pts[0] ? pts[0].map((_, i) => S.mean(pts.map(q => q[i]))) : []; return S.sum(pts.map(p => p.reduce((a, v, i) => a + (v - cm[i]) ** 2, 0))); })(), 4)}</div>`, { key: 'cs' });
     html += ctx.outline('Cluster Means', ctx.table(['Cluster', ...cis.map(c => esc(ctx.cn(c)))], km.centers.map((c, ci) => [ci + 1, ...c.map(unscale)])), { key: 'cm' });
     // biplot on first two principal components
     if (cis.length >= 2) {

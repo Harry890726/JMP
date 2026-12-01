@@ -452,3 +452,15 @@ body.dragging-cells, body.dragging-cells * { user-select: none !important; }
 .ax-grid label.fchk { flex-direction: row; align-items: center; }
 .ax-grid input:not([type=checkbox]), .ax-grid select, .ax-refs input, .ax-refs select { font: inherit; border: 1px solid #aab4c2; border-radius: 3px; padding: 3px 5px; width: 100%; }
 .ax-refs { width: 100%; margin: 4px 0; } .ax-refs td { padding: 2px 3px; } .ax-refs input[data-f="width"] { width: 56px; }
+
+/* color picker */
+.cpick .cp-sw { display: grid; grid-template-columns: repeat(7, 26px); gap: 5px; margin-bottom: 8px; }
+.cpick .cp-c { width: 26px; height: 22px; border: 1px solid #9aa5b4; border-radius: 3px; cursor: pointer; padding: 0; }
+.cpick .cp-c.on { outline: 2px solid #1d2330; outline-offset: 1px; }
+.cpick .cp-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0; }
+.cpick .cp-row input[type=number], .cpick .cp-row select { width: 110px; font: inherit; }
+.cpick .cp-prev { display: block; margin-top: 6px; background: #fff; border: 1px solid #dde2e9; }
+.gb-lgi i.lgsw { cursor: pointer; outline: 1px solid transparent; }
+.gb-lgi i.lgsw:hover { outline-color: #1d2330; }
+.gbp-color { display: inline-flex; align-items: center; gap: 6px; font: inherit; padding: 2px 8px; border: 1px solid #aab4c2; border-radius: 3px; background: #fff; cursor: pointer; }
+.gbp-color i { width: 22px; height: 0; border-top: 3px solid; display: inline-block; }

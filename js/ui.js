@@ -167,6 +167,30 @@ const UI = {
       const f = $('input,select,textarea', body); if (f) setTimeout(() => f.focus(), 0);
     });
   },
+  /** Color picker (optionally line width + style). Resolves {color, width, dash}, 'auto' (reset) or null (cancel). */
+  pickColor({ title = 'Color', color = '#2f6bc6', line = false, width = 1.5, dash = 'Solid', auto = true } = {}) {
+    const sw = [...PALETTE, '#000000', '#555555', '#999999', '#ffffff'];
+    const hex = /^#[0-9a-f]{6}$/i.test(color) ? color : '#2f6bc6';
+    const content = el(`<div class="cpick">
+      <div class="cp-sw">${sw.map(c => `<button type="button" class="cp-c${c.toLowerCase() === hex.toLowerCase() ? ' on' : ''}" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}</div>
+      <label class="cp-row">Custom <input type="color" class="cp-in" value="${hex}"></label>
+      ${line ? `<label class="cp-row">Line width <input type="number" class="cp-w" min="0.5" max="8" step="0.5" value="${width}"></label>
+      <label class="cp-row">Line style <select class="cp-d">${Object.keys(LINE_DASH).map(d => `<option ${d === dash ? 'selected' : ''}>${d}</option>`).join('')}</select></label>` : ''}
+      <svg class="cp-prev" width="220" height="24"><line x1="8" x2="212" y1="12" y2="12"/></svg>
+    </div>`);
+    const prev = () => {
+      const ln = $('.cp-prev line', content); ln.setAttribute('stroke', $('.cp-in', content).value);
+      ln.setAttribute('stroke-width', line ? $('.cp-w', content).value : 3);
+      ln.setAttribute('stroke-dasharray', line ? LINE_DASH[$('.cp-d', content).value] : '');
+    };
+    content.addEventListener('click', e => { const b = e.target.closest('.cp-c'); if (!b) return; $('.cp-in', content).value = b.dataset.c; $$('.cp-c', content).forEach(x => x.classList.toggle('on', x === b)); prev(); });
+    content.addEventListener('input', prev); prev();
+    return UI.dialog({ title, width: 300, content, buttons: [
+      { label: 'OK', primary: true, onClick: b => ({ color: $('.cp-in', b).value, width: line ? Number($('.cp-w', b).value) || 1.5 : undefined, dash: line ? $('.cp-d', b).value : undefined }) },
+      ...(auto ? [{ label: 'Automatic', value: 'auto' }] : []),
+      { label: 'Cancel', value: null },
+    ] });
+  },
   alert(msg, title = 'Alert') { return UI.dialog({ title, content: `<div class="msg">${msg}</div>`, buttons: [{ label: 'OK', primary: true }] }); },
   confirm(msg, title = 'Confirm') { return UI.dialog({ title, content: `<div class="msg">${msg}</div>`, buttons: [{ label: 'OK', primary: true, value: true }, { label: 'Cancel', value: false }] }); },
   fieldHTML(f) {
