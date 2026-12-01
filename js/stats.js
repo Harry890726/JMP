@@ -395,20 +395,24 @@ const S = (() => {
   function loess(xs, ys, span = 0.6, grid = 60) {
     // it only draws a curve: beyond 50k points an even stride sample gives the same line
     if (xs.length > 50000) { const k = xs.length / 50000, sx = [], sy = []; for (let i = 0; i < 50000; i++) { const j = Math.floor(i * k); sx.push(xs[j]); sy.push(ys[j]); } xs = sx; ys = sy; }
-    const n = xs.length; if (n < 4) return [];
+    // drop missing pairs; 2-3 points still give a (straight / gently bent) line like JMP
+    if (xs.some((x, i) => !Number.isFinite(x) || !Number.isFinite(ys[i]))) { const fx = [], fy = []; xs.forEach((x, i) => { if (Number.isFinite(x) && Number.isFinite(ys[i])) { fx.push(x); fy.push(ys[i]); } }); xs = fx; ys = fy; }
+    const n = xs.length; if (n < 2) return [];
     // sort once by x; the q nearest neighbours of any x0 then form a contiguous window
     const ord = new Uint32Array(n); for (let i = 0; i < n; i++) ord[i] = i;
     const kx = Float64Array.from(xs); ord.sort((i, j) => kx[i] - kx[j]);
     const X = new Float64Array(n), Y = new Float64Array(n);
     for (let i = 0; i < n; i++) { X[i] = kx[ord[i]]; Y[i] = ys[ord[i]]; }
     const lo = X[0], hi = X[n - 1]; const q = Math.min(n, Math.max(3, Math.ceil(span * n)));
+    if (hi === lo) return [];
     const out = [];
     let L = 0;
     for (let g = 0; g < grid; g++) {
       const x0 = lo + (hi - lo) * g / (grid - 1);
       // slide the window [L, L+q) so that it holds the q points closest to x0
       while (L + q < n && x0 - X[L] > X[L + q] - x0) L++;
-      const h = Math.max(x0 - X[L], X[L + q - 1] - x0) * 1.0001 || 1e-9;
+      // when the window is every point (small groups), widen it so no point gets ~zero weight
+      const h = (q === n && n < 10 ? Math.max(Math.max(x0 - X[L], X[L + q - 1] - x0), (hi - lo) * 0.75) * 1.5 : Math.max(x0 - X[L], X[L + q - 1] - x0) * 1.0001) || 1e-9;
       let sw = 0, swx = 0, swy = 0, swxx = 0, swxy = 0;
       for (let i = L; i < L + q; i++) {
         const u = Math.abs(X[i] - x0) / h; if (u >= 1) continue;

@@ -546,7 +546,7 @@ Platforms.graphbuilder = {
           }
           break;
         }
-        case 'smoother': if (xNum && yNum && gr.length > 3) p.add(Plot.line(S.loess(gr.map(XS), gr.map(YS), e.span || 0.6, 60).map(([x, y]) => [p.X(x), p.Y(y)]), 'fit', `stroke:${ovc(l) || '#2f6bc6'}${LS}`)); break;
+        case 'smoother': if (xNum && yNum && gr.length >= 2) p.add(Plot.line(S.loess(gr.map(XS), gr.map(YS), e.span || 0.6, 60).map(([x, y]) => [p.X(x), p.Y(y)]), 'fit', `stroke:${ovc(l) || '#2f6bc6'}${LS}`)); break;
         case 'linefit': {
           if (!(xNum && yNum) || gr.length < 3) break;
           const deg = { Linear: 1, Quadratic: 2, Cubic: 3 }[e.deg] || 1;
