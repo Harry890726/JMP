@@ -25,7 +25,7 @@ Opening `index.html` directly also works. Serving it over HTTP is needed only fo
 | **Cols** | New columns (sequence, random, constant, formula), Column Info, Formula Editor, Recode, modeling type, Columns Viewer |
 | **DOE** | Full Factorial, Screening (fractional factorial), Response Surface (central composite), Sample Size & Power |
 | **Analyze** | Distribution · Fit Y by X (Bivariate / Oneway / Contingency / Logistic) · Tabulate · Fit Model (least squares with effect tests, profiler, nominal logistic) · Multivariate · Principal Components · Hierarchical and K-Means clustering · Control Charts (IR, XBar-R, XBar-S, P) · Process Capability · Pareto |
-| **Graph** | Graph Builder (drag columns onto X / Y / Group X / Group Y / Overlay; points, smoother, line of fit, line, bar, box, histogram, heatmap, area), Scatterplot Matrix |
+| **Graph** | Graph Builder (drag columns onto the zones or pick them from the Roles drop-downs; points, smoother, line of fit, line, bar, box, histogram, heatmap, area, wafer map), Wafer Map (die X / die Y colored by bin or value, one map per wafer, one page per lot), Scatterplot Matrix |
 
 How the interface works:
 

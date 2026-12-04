@@ -464,3 +464,9 @@ body.dragging-cells, body.dragging-cells * { user-select: none !important; }
 .gb-lgi i.lgsw:hover { outline-color: #1d2330; }
 .gbp-color { display: inline-flex; align-items: center; gap: 6px; font: inherit; padding: 2px 8px; border: 1px solid #aab4c2; border-radius: 3px; background: #fff; cursor: pointer; }
 .gbp-color i { width: 22px; height: 0; border-top: 3px solid; display: inline-block; }
+/* Graph Builder role drop-downs and wafer dies */
+.gb-roles { margin: 6px 0; }
+.gb-roles .gbp-r { grid-template-columns: 62px 1fr; }
+.gb-roles .gbp-h .mut { flex: none; }
+rect.die.sel { stroke: #111; stroke-width: 1.4; }
+rect.die:hover { stroke: #1d2330; stroke-width: 1; }

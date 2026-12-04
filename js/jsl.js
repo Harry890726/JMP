@@ -786,7 +786,7 @@ const JSL = (() => {
         if (!z) { this.ignored(v.name); continue; }
         const cn = v.args.filter(a => this.isColNode(a)); if (cn.length) o[z] = this.toCols(dt, cn[0])[0];
       }
-      const elMap = { points: 'points', smoother: 'smoother', lineoffit: 'linefit', ellipse: 'ellipse', line: 'line', bar: 'bar', boxplot: 'box', histogram: 'histogram', heatmap: 'heatmap', area: 'area', pie: 'pie', captionbox: 'caption' };
+      const elMap = { points: 'points', smoother: 'smoother', lineoffit: 'linefit', ellipse: 'ellipse', line: 'line', bar: 'bar', boxplot: 'box', histogram: 'histogram', heatmap: 'heatmap', area: 'area', pie: 'pie', captionbox: 'caption', wafermap: 'wafer' };
       const GB = Platforms.graphbuilder;
       const els = this.argOf(args, ['elements']);
       if (els) for (const e of els.args) {
