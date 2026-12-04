@@ -14,6 +14,7 @@ const GB_ELEMENTS = [
   ['histogram', 'Histogram', '<rect x="2" y="10" width="4" height="7"/><rect x="6" y="4" width="4" height="13"/><rect x="10" y="7" width="4" height="10"/><rect x="14" y="12" width="4" height="5"/>'],
   ['heatmap', 'Heatmap', '<rect x="2" y="2" width="7" height="7" opacity=".9"/><rect x="11" y="2" width="7" height="7" opacity=".4"/><rect x="2" y="11" width="7" height="7" opacity=".5"/><rect x="11" y="11" width="7" height="7" opacity=".8"/>'],
   ['pie', 'Pie', '<path d="M10 10 L10 2 A8 8 0 0 1 17.6 12.5 Z"/><path d="M10 10 L17.6 12.5 A8 8 0 1 1 10 2 Z" opacity=".45"/>'],
+  ['wafer', 'Wafer Map (dies)', '<circle cx="10" cy="10" r="8" fill="none" stroke-width="1.3"/><rect x="5" y="5" width="4" height="4"/><rect x="10" y="5" width="4" height="4" opacity=".5"/><rect x="5" y="10" width="4" height="4" opacity=".7"/><rect x="10" y="10" width="4" height="4"/><path d="M8.5 17.6l1.5-1.6 1.5 1.6" fill="none" stroke-width="1"/>'],
   ['caption', 'Caption Box', '<rect x="9" y="2" width="9" height="6" fill="none" stroke-width="1.3"/><path d="M11 4h5M11 6h3" stroke-width="1"/><circle cx="5" cy="14" r="1.4"/><circle cx="9" cy="12" r="1.4"/>'],
 ];
 const GB_STATS = ['None', 'N', 'Mean', 'Median', 'Mode', 'Geometric Mean', 'Min', 'Max', 'Range', 'Sum', 'Cumulative Sum', 'Cumulative Percent', '% of Total', '% of Factor', '% of Grand Total', 'Std Dev', 'Variance', 'Std Err', 'CV', 'Interquartile Range', 'First Quartile', 'Third Quartile'];
@@ -89,6 +90,28 @@ function lerpColor(stops, f) {
 Platforms.graphbuilder = {
   title: () => 'Graph Builder', w: 1080, h: 700,
   launch(t) { return Promise.resolve(new Report(t, 'graphbuilder', {}, { els: [] })); },
+  /** Graph > Wafer Map: pick die X / die Y / value / wafer / lot from lists, then open Graph Builder with the die element */
+  waferLaunch(t) {
+    const cols = t.columns.map((c, i) => [i, c.name]);
+    const num = cols.filter(([i]) => t.columns[i].dataType === 'numeric');
+    const guess = (re, list = cols) => { const f = list.find(([, n]) => re.test(n)); return f ? f[0] : ''; };
+    const none = [['', '—']];
+    return UI.prompt('Wafer Map', [
+      { type: 'info', html: 'Each row is a die (or a test of a die). Dies with several rows are summarised.' },
+      { key: 'x', label: 'Die X', type: 'select', options: num, value: guess(/die.?x|^x$|x.?(coord|loc|pos|index)|^col(umn)?$/i, num) || (num[0] || [''])[0] },
+      { key: 'y', label: 'Die Y', type: 'select', options: num, value: guess(/die.?y|^y$|y.?(coord|loc|pos|index)|^row$/i, num) || (num[1] || num[0] || [''])[0] },
+      { key: 'color', label: 'Color by (bin / value)', type: 'select', options: [...none, ...cols], value: guess(/bin|yield|pass|fail|result|value/i) },
+      { key: 'wrap', label: 'Wafer ID (one map each)', type: 'select', options: [...none, ...cols], value: guess(/wafer|wf.?id|slot/i) },
+      { key: 'page', label: 'Lot (one page each)', type: 'select', options: [...none, ...cols], value: guess(/^lot|lot.?id/i) },
+      { key: 'flip', label: 'Y increases downward', type: 'check', value: false },
+    ], { width: 420 }).then(v => {
+      if (!v) return null;
+      if (v.x === '' || v.y === '' || v.x === undefined) return UI.alert('Die X and Die Y need numeric columns.');
+      const o = { x: +v.x, y: +v.y, els: [{ type: 'wafer', ...this.elDefaults('wafer', {}, t), flipY: !!v.flip }] };
+      for (const k of ['color', 'wrap', 'page']) if (v[k] !== '' && v[k] !== undefined) o[k] = +v[k];
+      return new Report(t, 'graphbuilder', {}, o);
+    });
+  },
   defaults: {},
   elDefaults(type, o, t) {
     const yNum = o.y !== undefined && !t.isCat(o.y);
@@ -105,6 +128,7 @@ Platforms.graphbuilder = {
       case 'heatmap': return { labels: true };
       case 'pie': return { labels: true };
       case 'caption': return { stat: 'Mean', loc: 'Top Right', col: 'y' };
+      case 'wafer': return { stat: 'Mean', outline: true, notch: 'Bottom', labels: false, flipY: false, grid: false };
     }
     return {};
   },
@@ -141,6 +165,7 @@ Platforms.graphbuilder = {
     const legend = show.legend ? graph.legend : '';
     const body = `<div class="gb ${control ? '' : 'done'}">
       ${control ? `<div class="gb-cols"><div class="splitter" data-split="gbcols" title="Drag to resize · double-click to reset"></div><div class="gb-h">Variables <span class="mut small">(${t.columns.length})</span></div><ul>${t.columns.map((c, i) => `<li draggable="true" data-ci="${i}" title="${esc(c.name)}">${typeIcon(c.modelingType)}<span>${esc(c.name)}</span></li>`).join('')}</ul>
+        ${this.rolePanel(ctx)}
         <div class="gb-btns"><button class="btn" data-action="gbreset">Start Over</button><button class="btn primary" data-action="gbdone">Done</button></div>
         ${this.propsPanel(ctx, els)}</div>` : ''}
       <div class="gb-main">
@@ -186,6 +211,14 @@ Platforms.graphbuilder = {
   },
 
   // ---------- element property panel ----------
+  /** drop-down pickers for every zone (an alternative to dragging columns) */
+  rolePanel(ctx) {
+    const t = ctx.t, o = ctx.opts;
+    const open = o.rolesOpen !== false;
+    const opts = k => `<option value="">—</option>` + t.columns.map((c, i) => `<option value="${i}" ${o[k] === i ? 'selected' : ''}>${esc(c.name)}${c.modelingType === 'continuous' ? '' : ' ▪'}</option>`).join('');
+    return `<div class="gbp gb-roles ${open ? '' : 'closed'}"><div class="gbp-h" data-action="gbroles"><span class="tri"></span><b>Roles</b><span class="mut small">pick from lists</span></div>
+      <div class="gbp-b">${Object.entries(GB_ZONES).map(([k, lab]) => `<label class="gbp-r"><span>${lab}</span><select data-gbrole="${k}">${opts(k)}</select></label>`).join('')}</div></div>`;
+  },
   propsPanel(ctx, els) {
     const o = ctx.opts;
     const sel = (i, key, options, val) => `<select data-gbp="${key}" data-i="${i}">${options.map(x => `<option ${String(x) === String(val) ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
@@ -224,6 +257,8 @@ Platforms.graphbuilder = {
         case 'box': rows = row('Outliers', chk(i, 'outliers', e.outliers)) + row('Show Mean', chk(i, 'mean', e.mean)) + row('Box Width', rng(i, 'width', e.width, 0.1, 1, 0.05)); break;
         case 'histogram': rows = row('Number of bins (0 = auto)', `<input type="number" data-gbp="bins" data-i="${i}" min="0" max="500" value="${e.bins}">`) + row('Density (scale to proportion)', chk(i, 'density', e.density)); break;
         case 'heatmap': case 'pie': rows = row('Labels', chk(i, 'labels', e.labels)); break;
+        case 'wafer': rows = row('Die value (when a die has several rows)', sel(i, 'stat', ['Mean', 'Median', 'Min', 'Max', 'N', 'Std Dev', 'Range'], e.stat)) + row('Wafer outline', chk(i, 'outline', e.outline)) + row('Notch', sel(i, 'notch', ['Bottom', 'Top', 'Left', 'Right', 'None'], e.notch)) + row('Y increases downward', chk(i, 'flipY', e.flipY)) + row('Die grid lines', chk(i, 'grid', e.grid)) + row('Die labels', chk(i, 'labels', e.labels))
+          + `<div class="small mut">X = die X, Y = die Y. Put a value (bin, yield, parametric) on <b>Color</b>; put the wafer ID on <b>Wrap</b> and the lot on <b>Page</b>.</div>`; break;
         case 'caption': rows = row('Summary Statistic', sel(i, 'stat', GB_STATS.filter(s => s !== 'None'), e.stat)) + row('Variable', sel(i, 'col', ['y', 'x'], e.col)) + row('Location', sel(i, 'loc', ['Top Right', 'Top Left', 'Bottom Right', 'Bottom Left'], e.loc)); break;
       }
       if (GB_EL_DEFAULT_COLOR[e.type]) {
@@ -289,11 +324,11 @@ Platforms.graphbuilder = {
     const ovLC = o.ov !== undefined ? lvColors(o.ov) : {};
     const ovColor = l => l === null ? null : ovLC[l] || pal[levelIndex(ovL, l) % pal.length];
     // color zone
-    let colorOf = () => null, legendHtml = '';
+    let colorOf = () => null, legendHtml = '', colorInfo = null;
     if (o.color !== undefined) {
       const ci = o.color;
-      if (isCat('color')) { const lv = levelsOf(ci), lc = lvColors(ci); const cOf = l => lc[l] || pal[levelIndex(lv, l) % pal.length]; colorOf = r => cOf(catKey(ci, r)); legendHtml += this.legendCat(t.columns[ci].name, lv, cOf, 'color'); }
-      else { let lo = Infinity, hi = -Infinity; for (const r of allRows) { const v = val(ci, r); if (v < lo) lo = v; if (v > hi) hi = v; } colorOf = r => lerpColor(grad, (val(ci, r) - lo) / (hi - lo || 1)); legendHtml += `<div class="gb-leg"><div class="b small">${esc(t.columns[ci].name)}</div><div class="gb-grad" style="background:linear-gradient(90deg,${grad.join(',')})"></div><div class="gb-gradl small"><span>${fmt(lo, 4)}</span><span>${fmt(hi, 4)}</span></div></div>`; }
+      if (isCat('color')) { const lv = levelsOf(ci), lc = lvColors(ci); const cOf = l => lc[l] || pal[levelIndex(lv, l) % pal.length]; colorOf = r => cOf(catKey(ci, r)); colorInfo = { cat: true, ci, cOf }; legendHtml += this.legendCat(t.columns[ci].name, lv, cOf, 'color'); }
+      else { let lo = Infinity, hi = -Infinity; for (const r of allRows) { const v = val(ci, r); if (v < lo) lo = v; if (v > hi) hi = v; } colorOf = r => lerpColor(grad, (val(ci, r) - lo) / (hi - lo || 1)); colorInfo = { cat: false, ci, lo, hi, scale: v => lerpColor(grad, (v - lo) / (hi - lo || 1)) }; legendHtml += `<div class="gb-leg"><div class="b small">${esc(t.columns[ci].name)}</div><div class="gb-grad" style="background:linear-gradient(90deg,${grad.join(',')})"></div><div class="gb-gradl small"><span>${fmt(lo, 4)}</span><span>${fmt(hi, 4)}</span></div></div>`; }
     }
     if (o.ov !== undefined) legendHtml = this.legendCat(t.columns[o.ov].name, ovL, ovColor, 'ov') + legendHtml;
     // size zone
@@ -304,7 +339,10 @@ Platforms.graphbuilder = {
     let panels;
     const gxL = o.gx !== undefined ? levelsOf(o.gx) : [null], gyL = o.gy !== undefined ? levelsOf(o.gy) : [null];
     if (o.wrap !== undefined) {
-      const wl = levelsOf(o.wrap); const nc = Math.ceil(Math.sqrt(wl.length));
+      let wl = levelsOf(o.wrap);
+      // on a Page, only the Wrap levels that occur on that page (e.g. the wafers of this lot)
+      if (PG.pageTest) { const present = new Set(rows.map(r => catKey(o.wrap, r))); wl = wl.filter(l => present.has(l)); if (!wl.length) wl = [levelsOf(o.wrap)[0]]; }
+      const nc = Math.ceil(Math.sqrt(wl.length));
       panels = wl.map((l, i) => ({ col: i % nc, row: Math.floor(i / nc), label: l, test: r => catKey(o.wrap, r) === l }));
       panels.ncol = nc; panels.nrow = Math.ceil(wl.length / nc);
     } else {
@@ -408,6 +446,21 @@ Platforms.graphbuilder = {
     if (!ys.levels && isFinite(ymin) && ymin >= 0 && els.some(e => ['bar', 'area', 'histogram'].includes(e.type))) ys = { min: 0, max: ymax * 1.06 || 1, pad: false };
     const yNone = o.y === undefined && !countMode && !els.some(e => ['bar', 'area', 'histogram', 'line'].includes(e.type));
     if (yNone) ys = { min: 0, max: 1, pad: false };
+    // wafer map: axes span the die grid exactly (half a die beyond the edge dies) with the same scale in X and Y
+    let wafer = null;
+    if (els.some(e => e.type === 'wafer') && o.x !== undefined && !xCat && yNum && allRows.length) {
+      const pitch = ci => { const u = [...new Set(allRows.map(r => val(ci, r)).filter(isNum))].sort((a, b) => a - b); let d = Infinity; for (let i = 1; i < u.length; i++) if (u[i] - u[i - 1] > 1e-9 && u[i] - u[i - 1] < d) d = u[i] - u[i - 1]; return { d: isFinite(d) ? d : 1, lo: u[0], hi: u[u.length - 1] }; };
+      const X = pitch(o.x), Y = pitch(o.y);
+      const cx = (X.lo + X.hi) / 2, cy = (Y.lo + Y.hi) / 2;
+      // wafer radius: farthest die corner from the centre
+      let R2 = 0; for (const r of allRows) { const x = val(o.x, r), y = val(o.y, r); if (!isNum(x) || !isNum(y)) continue; const dx = Math.abs(x - cx) + X.d / 2, dy = Math.abs(y - cy) + Y.d / 2; R2 = Math.max(R2, dx * dx + dy * dy); }
+      const Rw = Math.sqrt(R2) || Math.max(X.d, Y.d);
+      const half = Rw * 1.04;
+      const tk = (lo, hi, d, c) => { const n = Math.max(1, Math.round((hi - lo) / d)); const every = Math.max(1, Math.ceil(n / 12)); const t0 = []; for (let v = Math.ceil((lo - c) / (d * every)) * d * every + c; v <= hi + 1e-9; v += d * every) t0.push(+v.toPrecision(12)); return { lo, hi, step: d * every, ticks: t0 }; };
+      xs.min = cx - half; xs.max = cx + half; xs.pad = false; xs.ticks = tk(cx - half, cx + half, X.d, X.lo);
+      wafer = { px: X.d, py: Y.d, cx, cy, R: Rw, yspan: [cy - half, cy + half], ytk: tk(cy - half, cy + half, Y.d, Y.lo) };
+    }
+    if (wafer) ys = { min: wafer.yspan[0], max: wafer.yspan[1], pad: false, ticks: wafer.ytk, reversed: !!(els.find(e => e.type === 'wafer') || {}).flipY };
     // lock scales
     if (o.lock) { if (o.lock.xs && !xs.levels && !o.lock.xs.levels) Object.assign(xs, o.lock.xs); if (o.lock.ys && !ys.levels && !o.lock.ys.levels) Object.assign(ys, o.lock.ys); }
     if (PG.override) { if (PG.override.xs && !xs.levels) Object.assign(xs, PG.override.xs); if (PG.override.ys && !ys.levels) Object.assign(ys, PG.override.ys); }
@@ -428,7 +481,8 @@ Platforms.graphbuilder = {
     else { W = availW; Hh = availH; }
     const gap = o.spacing || 0;
     const ncol = panels.ncol, nrow = panels.nrow;
-    const pw = Math.max(140, Math.floor((W - 60) / ncol)), ph = Math.max(110, Math.floor((Hh - 50) / nrow));
+    let pw = Math.max(140, Math.floor((W - 60) / ncol)), ph = Math.max(110, Math.floor((Hh - 50) / nrow));
+    if (wafer) pw = ph = Math.max(140, Math.min(pw, ph)); // round wafers need square panels
     const show = { grid: true, xtitle: true, ytitle: true, ...(o.show || {}) };
     let cells = '';
     plan.forEach(({ p: P, prims }) => {
@@ -445,7 +499,7 @@ Platforms.graphbuilder = {
       const PX = (u, off = 0) => p.xlev ? p.L + p.xb * (levelIndex(xs.levels, u) + 0.5 + off) : p.X(u);
       const PY = u => p.ylev ? p.Y(u) : p.Y(u);
       const bandW = p.xlev ? p.xb : (p.R - p.L) / 20;
-      for (const pr of prims) this.drawElement(ctx, p, pr, { PX, PY, xCat, yCat, yNum, yNone, xs, ys, ovColor, colorOf, sizeOf, wOf, ng, keep, bandW, val, catKey, o, alpha, panelRows: P.rows });
+      for (const pr of prims) this.drawElement(ctx, p, pr, { PX, PY, xCat, yCat, yNum, yNone, xs, ys, ovColor, colorOf, colorInfo, wafer, sizeOf, wOf, ng, keep, bandW, val, catKey, o, alpha, panelRows: P.rows });
       const head = (P.label !== undefined ? P.label : P.gx) ;
       const hdr = head !== null && head !== undefined && (P.row === 0 || o.wrap !== undefined) ? `<div class="gb-fh" style="margin-left:${first ? 60 : 6}px">${esc(String(head))}</div>` : '';
       cells += `<div class="gb-cell" style="grid-column:${P.col + 1};grid-row:${P.row + 1}">${hdr}${p.svg()}</div>`;
@@ -594,6 +648,37 @@ Platforms.graphbuilder = {
           bins.forEach((b, k) => { if (!b.length || k >= H.edges.length - 1) return; const h = E.wOf ? S.sum(b.map(E.wOf)) : b.length; p.add(Plot.bar(t, p.X(H.edges[k]), p.Y(0), p.X(H.edges[k + 1]), p.Y(e.density ? h / tot : h), b, { fill: ovc(l) || '#7ea3d4' })); });
           break;
         }
+        case 'wafer': {
+          if (gi > 0 || !E.wafer) break;
+          const W = E.wafer, all = pr.groups.flatMap(g => g.rows);
+          const pxR = Math.abs(p.X(W.cx + W.R) - p.X(W.cx));
+          const ccx = p.X(W.cx), ccy = p.Y(W.cy);
+          if (e.outline !== false) {
+            p.add(`<circle cx="${ccx}" cy="${ccy}" r="${pxR}" fill="#f7f9fc" stroke="#7d8796" stroke-width="1.2"/>`);
+          }
+          // one cell per die; several rows on a die are summarised (mean / median / … or the most frequent level)
+          const dies = new Map();
+          for (const r of all) { const x = val(o.x, r), y = val(o.y, r); if (!isNum(x) || !isNum(y)) continue; const k = x + '|' + y; let d = dies.get(k); if (!d) dies.set(k, d = { x, y, rows: [] }); d.rows.push(r); }
+          const CI = E.colorInfo, wpx = Math.abs(p.X(W.px) - p.X(0)), hpx = Math.abs(p.Y(W.py) - p.Y(0));
+          const ovOf = o.ov !== undefined ? rs => { const m = new Map(); rs.forEach(r => { const k = E.catKey(o.ov, r); m.set(k, (m.get(k) || 0) + 1); }); return [...m].sort((a, b) => b[1] - a[1])[0][0]; } : null;
+          for (const d of dies.values()) {
+            let fill = e.color || '#7ea3d4', label = '', vtxt = '';
+            if (CI && CI.cat) { const m = new Map(); d.rows.forEach(r => { const k = E.catKey(CI.ci, r); m.set(k, (m.get(k) || 0) + 1); }); const top = [...m].sort((a, b) => b[1] - a[1])[0][0]; fill = CI.cOf(top); label = top; vtxt = `${t.columns[CI.ci].name} = ${top}${m.size > 1 ? ` (most frequent of ${m.size})` : ''}`; }
+            else if (CI) { const v = d.rows.map(r => val(CI.ci, r)).filter(isNum); const s = e.stat || 'Mean'; const z = !v.length ? NaN : s === 'N' ? v.length : s === 'Median' ? S.median(v) : s === 'Min' ? S.min(v) : s === 'Max' ? S.max(v) : s === 'Std Dev' ? S.sd(v) : s === 'Range' ? S.max(v) - S.min(v) : S.mean(v); fill = isNum(z) ? (s === 'N' || s === 'Std Dev' || s === 'Range' ? lerpColor(GB_GRADIENTS[o.gradient || 'Blue to Red'], Math.min(1, z / (s === 'N' ? Math.max(...[...dies.values()].map(q => q.rows.length)) : (CI.hi - CI.lo) || 1))) : CI.scale(z)) : '#e3e6eb'; label = isNum(z) ? fmt(z, 3) : ''; vtxt = `${s} ${t.columns[CI.ci].name} = ${isNum(z) ? fmt(z, 6) : 'missing'}`; }
+            else if (ovOf) { const l = ovOf(d.rows); fill = e.color || E.ovColor(l); label = l; vtxt = `${t.columns[o.ov].name} = ${l}`; }
+            const sel = d.rows.some(r => t.rows[r].sel);
+            const x0 = p.X(d.x) - wpx / 2, y0 = p.Y(d.y) - hpx / 2;
+            p.add(`<rect class="bar die${sel ? ' sel' : ''}" x="${x0.toFixed(2)}" y="${y0.toFixed(2)}" width="${Math.max(0.5, wpx - (e.grid ? 0.6 : 0)).toFixed(2)}" height="${Math.max(0.5, hpx - (e.grid ? 0.6 : 0)).toFixed(2)}" fill="${fill}"${e.grid ? ' stroke="#fff" stroke-width="0.6"' : ''} data-rows="${d.rows.length < 5000 ? d.rows.join(',') : ''}"><title>Die X = ${fmt(d.x, 6)}, Y = ${fmt(d.y, 6)} · n = ${d.rows.length}${vtxt ? '\n' + esc(vtxt) : ''}</title></rect>`);
+            const lab = String(label).slice(0, 6), fs = Math.min(10, hpx * 0.7, (wpx - 2) / (0.58 * lab.length + 0.2));
+            if (e.labels && lab !== '' && fs >= 5.5) p.over.push(`<text class="tl" x="${(x0 + wpx / 2).toFixed(1)}" y="${(y0 + hpx / 2 + fs * 0.35).toFixed(1)}" text-anchor="middle" style="font-size:${fs.toFixed(1)}px;pointer-events:none">${esc(lab)}</text>`);
+          }
+          if (e.outline !== false && e.notch && e.notch !== 'None') {
+            const a = { Bottom: Math.PI / 2, Top: -Math.PI / 2, Left: Math.PI, Right: 0 }[e.notch], s = Math.max(4, pxR * 0.045);
+            const nx = ccx + pxR * Math.cos(a), ny = ccy + pxR * Math.sin(a), ix = ccx + (pxR - s * 1.3) * Math.cos(a), iy = ccy + (pxR - s * 1.3) * Math.sin(a), tx = -Math.sin(a) * s, ty = Math.cos(a) * s;
+            p.over.push(`<path d="M${nx + tx},${ny + ty}L${ix},${iy}L${nx - tx},${ny - ty}" fill="#fff" stroke="#7d8796" stroke-width="1.2"/>`);
+          }
+          break;
+        }
         case 'heatmap': {
           if (gi > 0 || !(E.xCat && E.yCat)) break;
           const cnt = new Map(); pr.groups.flatMap(g => g.rows).forEach(r => { const k = E.catKey(o.x, r) + '\u0001' + E.catKey(o.y, r); if (!cnt.has(k)) cnt.set(k, []); cnt.get(k).push(r); });
@@ -654,6 +739,11 @@ Platforms.graphbuilder = {
       plot.addEventListener('dragover', e => e.preventDefault());
       plot.addEventListener('drop', e => { e.preventDefault(); const d = e.dataTransfer.getData('text/plain'); if (d.startsWith('cols:')) this.assign(rep, rep.opts.x === undefined ? 'x' : 'y', +d.slice(5).split(',')[0]); });
     }
+    $$('[data-gbrole]', b).forEach(s => s.addEventListener('change', () => {
+      const k = s.dataset.gbrole;
+      if (s.value === '') { delete rep.opts[k]; if ((k === 'x' || k === 'y') && !this.hasWafer(rep.opts)) rep.opts.els = []; rep.render(); }
+      else this.assign(rep, k, +s.value);
+    }));
     $$('[data-gbp]', b).forEach(inp => inp.addEventListener('change', () => {
       const els = this.materialize(rep); const i = +inp.dataset.i, k = inp.dataset.gbp;
       let v = inp.type === 'checkbox' ? inp.checked : inp.type === 'range' || inp.type === 'number' ? Number(inp.value) : inp.value;
@@ -661,9 +751,10 @@ Platforms.graphbuilder = {
       els[i] = { ...els[i], [k]: v }; rep.render();
     }));
   },
+  hasWafer(o) { return (o.els || []).some(e => (typeof e === 'string' ? e : e.type) === 'wafer'); },
   assign(rep, k, ci) {
     rep.opts[k] = ci;
-    if (k === 'x' || k === 'y') rep.opts.els = []; // new X/Y: choose suitable elements again
+    if ((k === 'x' || k === 'y') && !this.hasWafer(rep.opts)) rep.opts.els = []; // new X/Y: choose suitable elements again (a wafer map keeps its element)
     rep.render();
   },
   /** change the color of one Overlay / Color level from the legend */
@@ -715,7 +806,7 @@ Platforms.graphbuilder = {
     const t = R.t, o = R.opts; const q = ci => `:${/^[A-Za-z_][\w.]*$/.test(t.columns[ci].name) ? t.columns[ci].name : `Name( "${t.columns[ci].name.replace(/"/g, '\\!"')}" )`}`;
     const map = { x: 'X', y: 'Y', gx: 'Group X', gy: 'Group Y', wrap: 'Wrap', ov: 'Overlay', color: 'Color', size: 'Size', interval: 'Interval', freq: 'Freq', page: 'Page' };
     const vars = Object.keys(map).filter(k => o[k] !== undefined).map(k => `${map[k]}( ${q(o[k])} )`).join(', ');
-    const nm = { points: 'Points', smoother: 'Smoother', linefit: 'Line Of Fit', ellipse: 'Ellipse', line: 'Line', bar: 'Bar', area: 'Area', box: 'Box Plot', histogram: 'Histogram', heatmap: 'Heatmap', pie: 'Pie', caption: 'Caption Box' };
+    const nm = { points: 'Points', smoother: 'Smoother', linefit: 'Line Of Fit', ellipse: 'Ellipse', line: 'Line', bar: 'Bar', area: 'Area', box: 'Box Plot', histogram: 'Histogram', heatmap: 'Heatmap', pie: 'Pie', caption: 'Caption Box', wafer: 'Wafer Map' };
     const els = this.elements(t, o).map(e => {
       const a = [o.x !== undefined ? 'X' : null, o.y !== undefined ? 'Y' : null].filter(Boolean);
       if (e.stat && e.stat !== 'None' && e.type !== 'caption') a.push(`Summary Statistic( "${e.stat}" )`);
@@ -748,6 +839,7 @@ Platforms.graphbuilder = {
     gbclear(rep, x) { const z = x.dataset.zone; delete rep.opts[z]; if (z === 'x' || z === 'y') rep.opts.els = []; rep.render(); },
     gbreset(rep) { rep.opts = { els: [] }; rep.render(); },
     gbdone(rep) { rep.opts.done = true; rep.render(); },
+    gbroles(rep) { rep.opts.rolesOpen = rep.opts.rolesOpen === false; rep.render(); },
     gbpcolor(rep, x) { Platforms.graphbuilder.elementColor(rep, +x.dataset.i); },
     gbleg(rep, x, ev) {
       if (ev.target.closest('.lgsw')) return Platforms.graphbuilder.levelColor(rep, x);

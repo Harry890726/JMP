@@ -606,6 +606,7 @@ const App = {
       ] },
       { label: 'Graph', items: [
         { label: 'Graph Builder', key: 'Ctrl+G', action: this.launch('graphbuilder') },
+        { label: 'Wafer Map...', action: this.need(t => Platforms.graphbuilder.waferLaunch(t)) },
         { label: 'Scatterplot Matrix', action: this.launch('spm') },
         { label: 'Pareto Plot', action: this.launch('pareto') },
         { label: 'Control Chart', submenu: ['IR', 'XBar & R', 'XBar & S', 'P'].map(c => ({ label: c, action: this.launch('control', c) })) },

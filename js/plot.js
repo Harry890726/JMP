@@ -86,7 +86,7 @@ const Plot = (() => {
       const n = o.y.n || Math.max(3, Math.round((B - T) / 45));
       let tk = o.y.ticks || ticks(o.y.min, o.y.max, n, o.y.pad !== false);
       if (hasCfg(cy)) tk = cfgTicks(o.y.ticks ? tk.lo : o.y.min, o.y.ticks ? tk.hi : o.y.max, n, !o.y.ticks && o.y.pad !== false, cy);
-      p.yt = tk; [p.Y, p.Yinv] = lin(tk, T, B, true);
+      p.yt = tk; [p.Y, p.Yinv] = lin(tk, T, B, !o.y.reversed);
     }
     if (Plot.cur && Plot.cur._axKeys) { if (!xcat) Plot.cur._axKeys.add(xk); if (!ycat) Plot.cur._axKeys.add(yk); }
     p.add = s => { p.parts.push(s); return p; };
